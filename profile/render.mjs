@@ -68,6 +68,13 @@ function animationCss() {
   css += `@keyframes popIn{from{opacity:0;transform:scale(.35)}to{opacity:1;transform:scale(1)}}`;
   css += `@keyframes fadeIn{from{opacity:0}to{opacity:1}}`;
   css += `.stay{animation:fadeIn .6s ease both}`;
+  // About typewriter, CSS only (SMIL does not run in GitHub <img> on
+  // Vi's devices): each character is a tspan fading in at its turn;
+  // the cursor rides the typing edge via translateX(--tw).
+  css += `.tc{animation:typeChar .04s linear both}`;
+  css += `@keyframes typeChar{from{opacity:0}to{opacity:1}}`;
+  css += `.typeCursor{opacity:0;animation:typeCursor 1s linear both}`;
+  css += `@keyframes typeCursor{0%{opacity:0;transform:translateX(0)}5%{opacity:1}92%{opacity:1}100%{opacity:0;transform:translateX(var(--tw))}}`;
   css += `.draw{stroke-dasharray:1000;stroke-dashoffset:1000;animation:draw 2.4s ease .2s forwards}`;
   css += `@keyframes draw{to{stroke-dashoffset:0}}`;
   css += `.sweep{animation:sweep 2.6s ease .5s both}`;
@@ -395,29 +402,37 @@ function aboutCard(theme) {
     inner += i === 0
       ? `<rect class="stay" style="animation-delay:${start.toFixed(2)}s" x="${xLine - 11}" y="${entryY - 19}" width="22" height="22" rx="5" fill="${theme.card}" stroke="${theme.squares[6]}" stroke-width="4"/>`
       : `<rect class="stay" style="animation-delay:${start.toFixed(2)}s" x="${xLine - 11}" y="${entryY - 19}" width="22" height="22" rx="5" fill="${theme.squares[6]}"/>`;
-    // Prefix (hash + HEAD) types first, clipped from width 0 so nothing
-    // of this entry is visible before its turn.
-    const prefixW = msgX - 108;
-    inner += `<defs><clipPath id="typeClip${i}p"><rect x="100" y="${entryY - 30}" width="0" height="44">` +
-      `<animate attributeName="width" from="0" to="${prefixW}" begin="${start.toFixed(2)}s" dur="${PREFIX_T}s" fill="freeze"/></rect></clipPath></defs>`;
-    let prefix = text(118, entryY, hash7(row.message), { size: 24, fill: theme.secondary });
-    if (i === 0) prefix += text(236, entryY, "(HEAD -> main)", { size: 24, fill: theme.text, weight: 700 });
-    inner += `<g clip-path="url(#typeClip${i}p)">${prefix}</g>`;
+    // Prefix (hash + HEAD) types first, character by character (CSS
+    // opacity per tspan), so nothing of this entry is visible before
+    // its turn. SMIL clip animation does not run in GitHub <img> on
+    // Vi's devices, so the whole typewriter is CSS only.
+    const typedText = (x, y, str, size, fill, t0, durT, weight = null) => {
+      const chars = [...str];
+      const tspans = chars.map((ch, ci) =>
+        `<tspan class="tc" style="animation-delay:${(t0 + (ci / Math.max(1, chars.length)) * durT).toFixed(3)}s">${esc(ch)}</tspan>`).join("");
+      const w = weight ? ` font-weight="${weight}"` : "";
+      return `<text x="${x}" y="${y}" font-size="${size}" fill="${fill}"${w} xml:space="preserve">${tspans}</text>`;
+    };
+    const hash = hash7(row.message);
+    const prefixChars = hash.length + (i === 0 ? "(HEAD -> main)".length : 0);
+    inner += typedText(118, entryY, hash, 24, theme.secondary,
+      start, PREFIX_T * (hash.length / prefixChars));
+    if (i === 0) {
+      inner += typedText(236, entryY, "(HEAD -> main)", 24, theme.text,
+        start + PREFIX_T * (hash.length / prefixChars),
+        PREFIX_T * ("(HEAD -> main)".length / prefixChars), 700);
+    }
     // Each wrapped message line types in turn, cursor riding its edge.
     let t = start + PREFIX_T;
     lines.forEach((line, li) => {
       const lineW = Math.ceil(line.length * 26 * 0.62) + 12;
-      const clipId = `typeClip${i}l${li}`;
-      inner += `<defs><clipPath id="${clipId}"><rect x="${msgX - 4}" y="${entryY + li * 36 - 30}" width="0" height="44">` +
-        `<animate attributeName="width" from="0" to="${lineW}" begin="${t.toFixed(2)}s" dur="${lineDurs[li].toFixed(2)}s" fill="freeze"/></rect></clipPath></defs>`;
-      inner += `<g clip-path="url(#${clipId})">${text(msgX, entryY + li * 36, line, { size: 26, fill: theme.text })}</g>`;
-      inner += `<rect x="${msgX}" y="${entryY + li * 36 - 22}" width="13" height="26" fill="${theme.squares[6]}" opacity="0">` +
-        `<animate attributeName="x" from="${msgX}" to="${msgX + lineW}" begin="${t.toFixed(2)}s" dur="${lineDurs[li].toFixed(2)}s" fill="freeze"/>` +
-        `<animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.05;0.92;1" begin="${t.toFixed(2)}s" dur="${lineDurs[li].toFixed(2)}s" fill="freeze"/></rect>`;
+      inner += typedText(msgX, entryY + li * 36, line, 26, theme.text, t, lineDurs[li]);
+      inner += `<rect class="typeCursor" style="--tw:${lineW}px;animation-delay:${t.toFixed(3)}s;animation-duration:${lineDurs[li].toFixed(3)}s" ` +
+        `x="${msgX}" y="${entryY + li * 36 - 22}" width="13" height="26" fill="${theme.squares[6]}"/>`;
       t += lineDurs[li];
     });
     // Date appears only when the entry has finished typing.
-    inner += `<g opacity="0"><animate attributeName="opacity" from="0" to="1" begin="${(start + dur).toFixed(2)}s" dur="0.3s" fill="freeze"/>` +
+    inner += `<g class="stay" style="animation-delay:${(start + dur).toFixed(2)}s">` +
       text(W - 44, entryY, row.date, { size: 22, fill: theme.secondary, anchor: "end" }) + `</g>`;
   });
   return frame(theme, W, H, inner, "About — git log");
@@ -1007,23 +1022,12 @@ function streakCard(theme) {
   // winds the cycle and fills all 370 cycle squares (only the
   // bottom-right corner square is off-cycle; 53x7 is odd). Head ends
   // touching its tail, pauses, resets, restarts point-first.
-  // Rendering (Vi: "not proper size mouth to tail, high to low"):
-  // the body is drawn as 16 layered strokes along the exact head
-  // path, each layer covering one slice of the body length with
-  // width tapering head 100% -> tail 35% and shade fading with it.
-  // A dash window [headArc-bodyArc, headArc] slides along the route,
-  // so movement is smooth cell-by-cell, the body follows the exact
-  // head path around corners, and the tail vacates continuously --
-  // no popping squares, no jumps. Rainbow RGB skin (Vi,
-  // 2026-12-20): layers coloured along the spectrum head -> tail,
-  // and the palette itself shifts with snake length -- a short
-  // snake is green/yellow-green, a medium one blue -> amber, a
-  // long one full rainbow magenta -> orange. Head hue rotates
-  // 120deg (green) -> 320deg (magenta) as length grows, never
-  // reaching the food dot's red; the dot also gets a white ring
-  // so it stands out against any body colour. Same skin in both
-  // modes (dark theme elsewhere stays white); red blinking dot
-  // shown first with a 1.2s hold, next dot before previous eaten.
+  // Rendering is CSS ONLY (see below): SMIL does not run in the
+  // GitHub <img> on Vi's devices and left the snake frozen. Classic
+  // B&W skin (Vi's decision, 2026-12-20): black on light, white on
+  // dark, tapered mouth -> tail by per-cell scale/opacity windows.
+  // Red blinking dot (white ring so it stands out) shown first with
+  // a 1.2s hold, next dot before the previous is eaten.
   {
     const sim = simulateSmartSnake();
     const HOLD = 1.2;
@@ -1081,136 +1085,156 @@ function streakCard(theme) {
     css += `.snakeGame{animation:snakeReset ${DUR}s linear infinite}`;
     inner += `<style>${css}</style>`;
 
-    // Route: initial body (tail -> head) prepended so the body window
-    // exists at t=0, then the simulated head path, then the lunge.
-    const head = sim.finalBody[0], tail = sim.finalBody[sim.finalBody.length - 1];
-    const lunge = [(head[0] + tail[0]) / 2, (head[1] + tail[1]) / 2];
-    const route = [...sim.initialBody].reverse().concat(sim.headPath.slice(1), [lunge]);
-    // Relative h/v run-length path (unit cell steps) -- compact, and
-    // shared by every body layer + head via <use>/animateMotion.
-    let routePath = `M${cx(route[0][0])} ${cy(route[0][1])}`;
-    for (let i = 1; i < route.length;) {
-      const dx = route[i][0] - route[i - 1][0], dy = route[i][1] - route[i - 1][1];
-      let run = 1;
-      while (i + run < route.length &&
-             route[i + run][0] - route[i + run - 1][0] === dx &&
-             route[i + run][1] - route[i + run - 1][1] === dy) run++;
-      routePath += dx !== 0 ? `h${dx * pitch * run}` : `v${dy * pitch * run}`;
-      i += run;
+    // CSS-ONLY rendering (Vi, 2026-12-20): SMIL (animate /
+    // animateMotion / dash windows on <use>) does not run in the
+    // GitHub <img> on Vi's iPhone or laptop -- the snake sat frozen.
+    // The header/skills CSS animations DO run there, so the snake
+    // uses that proven mechanism only: no SMIL anywhere in this SVG.
+    // Body = one rect per grid cell with CSS @keyframes opacity /
+    // transform-scale windows for every interval the body occupies
+    // that cell (revisits combined, identical patterns deduplicated
+    // into shared classes). Taper: a cell enters at scale 1.06 /
+    // opacity 1 (head end) and leaves at scale 0.42 / opacity 0.45
+    // (tail end), interpolating as it travels down the body, so the
+    // snapshot body is thick/dark at the mouth, thin/light at the
+    // tail. Classic B&W skin (Vi's decision): black on light, white
+    // on dark. Head = one group moved by CSS transform translate +
+    // rotate keyframes along the exact simulated path, eyes leading.
+    const initLen = sim.initialBody.length;
+    // Full head trajectory: initial body (tail -> head), then every
+    // simulated head step. Head at step s is traj[initLen - 1 + s];
+    // the body at step s is the last sim.lengths[s] trajectory cells.
+    const traj = [...sim.initialBody].reverse().concat(sim.headPath.slice(1));
+    const headIdx = (s) => initLen - 1 + s;
+    // Occupancy interval per trajectory occurrence. A cell entered at
+    // step e stays while lengths[s] >= headIdx(s) - j + 1; lengths[s]-s
+    // is non-increasing, so the last occupied step is binary-searched.
+    const intervalsByCell = new Map();
+    for (let j = 0; j < traj.length; j++) {
+      const enterStep = Math.max(0, j - (initLen - 1));
+      let lo = enterStep, hi = sim.steps;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (sim.lengths[mid] >= headIdx(mid) - j + 1) lo = mid; else hi = mid - 1;
+      }
+      const exitStep = lo;
+      const enter = enterStep === 0 ? 0 : timeAtStep[enterStep];
+      const exit = exitStep >= sim.steps ? fadeStart : timeAtStep[exitStep + 1];
+      // Body fraction at enter/exit (0 = mouth, 1 = tail) for taper.
+      const fEnter = enterStep === 0
+        ? (headIdx(0) - j) / Math.max(1, sim.lengths[0] - 1) : 0;
+      const fExit = exitStep >= sim.steps
+        ? (headIdx(sim.steps) - j) / Math.max(1, sim.lengths[sim.steps] - 1) : 1;
+      // Mid-occupancy moment (body fraction 0.5) for a taper stop, so
+      // scale/opacity track body position, not just elapsed time.
+      let mid = null;
+      if (fEnter < 0.5 && fExit > 0.5) {
+        let mlo = enterStep, mhi = exitStep;
+        while (mlo < mhi) {
+          const mm = Math.floor((mlo + mhi) / 2);
+          if (headIdx(mm) - j >= sim.lengths[mm] * 0.5) mhi = mm; else mlo = mm + 1;
+        }
+        if (mlo > enterStep && mlo < exitStep) mid = timeAtStep[mlo];
+      }
+      const k = traj[j][0] + "," + traj[j][1];
+      if (!intervalsByCell.has(k)) intervalsByCell.set(k, []);
+      intervalsByCell.get(k).push({ enter, exit, fEnter, fExit, mid });
     }
-    const initArc = (sim.initialBody.length - 1) * pitch; // head arc at step 0
-    const totalArc = initArc + (sim.steps + 0.5) * pitch;
-    // Sampled animation keys (every 6 steps): arc interpolation keeps
-    // corners exact; only the speed profile is sampled.
-    const sampleSteps = [];
-    for (let st = 0; st <= sim.steps; st += 6) sampleSteps.push(st);
-    if (sampleSteps[sampleSteps.length - 1] !== sim.steps) sampleSteps.push(sim.steps);
-    const keyTimes = sampleSteps.map((st) => (timeAtStep[st] / DUR).toFixed(4));
-    // Hold final state through the fade, jump back while invisible.
-    const resetTimes = [(fadeEnd / DUR).toFixed(4), "0.9850", "0.9851", "1"];
-    const allKeyTimes = ["0", ...keyTimes, ...resetTimes].join(";"); // SMIL: first keyTime MUST be 0
-
-    // Rainbow RGB skin, shifting with snake size: head hue rotates
-    // green (120) -> cyan -> blue -> magenta (320) as length grows
-    // to full, while the spectrum span across the body widens
-    // 50deg -> 300deg, so a short snake reads green/yellow-green,
-    // a medium one blue/cyan/green/amber and a long one full
-    // rainbow. Head never reaches red, so the red dot stays clear.
-    const hslHex = (h, s, l) => {
-      h = ((h % 360) + 360) % 360 / 360; s /= 100; l /= 100;
-      const f = (n) => {
-        const k = (n + h * 12) % 12;
-        const a = s * Math.min(l, 1 - l);
-        return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))))
-          .toString(16).padStart(2, "0");
-      };
-      return `#${f(0)}${f(8)}${f(4)}`.toUpperCase();
-    };
-    const darkCard = theme.card !== "#FFFFFF";
-    const skinColour = (fMid, st) => {
-      const g = Math.min(1, sim.lengths[st] / sim.length);
-      const hue = (120 + 200 * g) - fMid * (50 + 250 * g);
-      return hslHex(hue, darkCard ? 90 : 85,
-        (darkCard ? 60 : 44) + 6 * fMid);
-    };
-    // Colour keys sampled coarser than geometry (every 8th sample):
-    // hue moves slowly, so the shift stays smooth and file small.
-    const colourSteps = sampleSteps.filter((_, i) => i % 8 === 0);
-    if (colourSteps[colourSteps.length - 1] !== sim.steps) colourSteps.push(sim.steps);
-    const colourKeyTimes = ["0", ...colourSteps.map((st) => (timeAtStep[st] / DUR).toFixed(4)),
-      ...resetTimes].join(";");
-    const colourValues = (fMid) => {
-      const vals = colourSteps.map((st) => skinColour(fMid, st));
-      return [vals[0], ...vals, vals[vals.length - 1], vals[vals.length - 1], vals[0], vals[0]].join(";");
-    };
-
-    // Tapered body layers, tail slice first so head slices paint over.
-    const LAYERS = 16, HEAD_W = 13.8, TAIL_RATIO = 0.35;
-    let bodyLayers = "";
-    for (let k = LAYERS - 1; k >= 0; k--) {
-      const f0 = k / LAYERS, f1 = (k + 1) / LAYERS, fMid = (f0 + f1) / 2;
-      const width = HEAD_W * (1 - (1 - TAIL_RATIO) * Math.pow(fMid, 1.25));
-      const opacity = 0.98 - 0.23 * fMid;
-      const dashVals = [], offsetVals = [];
-      const pushState = (st) => {
-        const headArc = initArc + st * pitch;
-        const bodyArc = sim.lengths[st] * pitch;
-        const endArc = headArc + pitch / 2 - f0 * bodyArc;
-        const startArc = headArc + pitch / 2 - f1 * bodyArc;
-        const len = Math.max(0.1, endArc - startArc + 0.7); // slight overlap, no gaps
-        dashVals.push(`${len.toFixed(1)} ${totalArc.toFixed(0)}`);
-        offsetVals.push((-startArc).toFixed(1));
-      };
-      sampleSteps.forEach(pushState);
-      // Final state held, then initial state for the restart.
-      const finalDash = dashVals[dashVals.length - 1], finalOff = offsetVals[offsetVals.length - 1];
-      const initDash = dashVals[0], initOff = offsetVals[0];
-      dashVals.push(finalDash, finalDash, initDash, initDash);
-      offsetVals.push(finalOff, finalOff, initOff, initOff);
-      dashVals.unshift(initDash); // value at keyTime 0 (hold)
-      offsetVals.unshift(initOff);
-      bodyLayers += `<use href="#snakeRoute" xlink:href="#snakeRoute" fill="none" stroke="${skinColour(fMid, 0)}" ` +
-        `stroke-opacity="${opacity.toFixed(2)}" stroke-width="${width.toFixed(1)}" ` +
-        `stroke-linejoin="round" stroke-linecap="butt" ` +
-        `stroke-dasharray="${initDash}" stroke-dashoffset="${initOff}">` +
-        `<animate attributeName="stroke-dasharray" dur="${DUR}s" begin="0s" ` +
-        `repeatCount="indefinite" calcMode="linear" keyTimes="${allKeyTimes}" values="${dashVals.join(";")}"/>` +
-        `<animate attributeName="stroke-dashoffset" dur="${DUR}s" begin="0s" ` +
-        `repeatCount="indefinite" calcMode="linear" keyTimes="${allKeyTimes}" values="${offsetVals.join(";")}"/>` +
-        `<animate attributeName="stroke" dur="${DUR}s" begin="0s" ` +
-        `repeatCount="indefinite" calcMode="linear" keyTimes="${colourKeyTimes}" values="${colourValues(fMid)}"/>` +
-        `</use>`;
+    const taperDecl = (f) =>
+      `opacity:${(1 - 0.55 * f).toFixed(2)};transform:scale(${(1.06 - 0.64 * f).toFixed(2)})`;
+    const EPS = 0.04; // percent, ~38ms on/off edge
+    const pctN = (t) => Number(((t / DUR) * 100).toFixed(3));
+    const classByKeyframes = new Map();
+    let snakeCss = `.sc{transform-box:fill-box;transform-origin:center}`;
+    let bodyRects = "";
+    for (let wi = 0; wi < 53; wi++) {
+      for (let di = 0; di < 7; di++) {
+        const ivs = intervalsByCell.get(wi + "," + di);
+        const initiallyOn = !!(ivs && ivs[0].enter === 0);
+        if (!ivs) continue; // off-cycle corner square: never occupied
+        const stops = [];
+        if (!initiallyOn) stops.push([0, "opacity:0"]);
+        for (const iv of ivs) {
+          if (iv.enter > 0) stops.push([pctN(iv.enter) - EPS, "opacity:0"]);
+          stops.push([pctN(iv.enter), taperDecl(iv.fEnter)]);
+          if (iv.mid !== null) stops.push([pctN(iv.mid), taperDecl(0.5)]);
+          stops.push([pctN(iv.exit), taperDecl(iv.fExit)]);
+          if (iv.exit < fadeStart) stops.push([pctN(iv.exit) + EPS, "opacity:0"]);
+        }
+        // Jump back to the initial state while the reset fade hides
+        // the card (98.5%..98.54%), so the loop restarts point-first.
+        const initDecl = initiallyOn ? taperDecl(ivs[0].fEnter) : "opacity:0";
+        stops.push([98.5, stops[stops.length - 1][1]]);
+        stops.push([98.54, initDecl]);
+        stops.push([100, initDecl]);
+        const kf = stops.map(([p, d]) => `${p}%{${d}}`).join("");
+        let cls = classByKeyframes.get(kf);
+        if (!cls) {
+          cls = `s${classByKeyframes.size}`;
+          classByKeyframes.set(kf, cls);
+          snakeCss += `@keyframes k${cls.slice(1)}{${kf}}` +
+            `.${cls}{animation:k${cls.slice(1)} ${DUR}s linear infinite}`;
+        }
+        bodyRects += `<rect class="sc ${cls}" x="${(cx(wi) - 7.5).toFixed(1)}" y="${(cy(di) - 7.5).toFixed(1)}" ` +
+          `width="15" height="15" rx="4" fill="${theme.squares[6]}" opacity="${initiallyOn ? 1 : 0}"/>`;
+      }
     }
-    inner += `<defs><path id="snakeRoute" d="${routePath}"/></defs>`;
-    inner += `<g class="snakeGame">${bodyLayers}</g>`;
+    inner += `<style>${snakeCss}</style>`;
+    inner += `<g class="snakeGame">${bodyRects}</g>`;
 
     // Red blinking food dots at the simulated spawn positions.
     sim.foods.slice(0, eatTimes.length).forEach(([fa, fb], fi) => {
-      inner += `<g class="food${fi}"><g class="foodBlink">` +
+      inner += `<g class="food${fi}" opacity="${fi === 0 ? 1 : 0}"><g class="foodBlink">` +
         `<circle cx="${cx(fa)}" cy="${cy(fb)}" r="9" fill="#DC2626" stroke="#FFFFFF" stroke-width="3"/>` +
         `<circle cx="${cx(fa)}" cy="${cy(fb)}" r="3" fill="#FFFFFF"/></g></g>`;
     });
 
-    // Head: biggest segment, leads along the route with sharp corner
-    // turns, holds still for HOLD, lunges into the tail, pauses, then
-    // jumps back (while faded out) for the restart.
-    const keyPoints = sampleSteps.map((st) =>
-      ((initArc + st * pitch) / totalArc).toFixed(4));
-    const touchArc = initArc + (sim.steps + 0.5) * pitch;
-    keyPoints.push((touchArc / totalArc).toFixed(4), (touchArc / totalArc).toFixed(4),
-      (initArc / totalArc).toFixed(4), (initArc / totalArc).toFixed(4));
-    keyPoints.unshift(keyPoints[0]); // value at keyTime 0 (hold)
-    const headKeyTimes = ["0", ...keyTimes,
-      (touchTime / DUR).toFixed(4), "0.9850", "0.9851", "1"].join(";");
+    // Head: biggest segment, CSS transform translate + rotate along
+    // the exact simulated path (one keyframe stop per step, angles
+    // unwrapped so turns never swing the long way round). Holds
+    // still for HOLD, lunges into the tail, pauses, then jumps back
+    // while faded out for the restart.
+    const headPos = (s) => traj[headIdx(s)];
+    let angle = 0, prevAngle = null;
+    const headStops = [];
+    const headDecl = (x, y, ang) =>
+      `transform:translate(${x.toFixed(1)}px,${y.toFixed(1)}px) rotate(${Math.round(ang)}deg)`;
+    for (let s = 0; s <= sim.steps; s++) {
+      const [hx, hy] = headPos(s);
+      const [px, py] = s === 0 ? traj[headIdx(0) - 1] : headPos(s - 1);
+      let a = Math.atan2(hy - py, hx - px) * 180 / Math.PI;
+      if (prevAngle !== null) {
+        while (a - prevAngle > 180) a -= 360;
+        while (a - prevAngle < -180) a += 360;
+      }
+      angle = a; prevAngle = a;
+      if (s === 0) headStops.push([0, headDecl(cx(hx), cy(hy), angle)]);
+      headStops.push([pctN(timeAtStep[s]), headDecl(cx(hx), cy(hy), angle)]);
+    }
+    const headCell = sim.finalBody[0], tailCell = sim.finalBody[sim.finalBody.length - 1];
+    const lungeX = cx((headCell[0] + tailCell[0]) / 2);
+    const lungeY = cy((headCell[1] + tailCell[1]) / 2);
+    headStops.push([pctN(touchTime), headDecl(lungeX, lungeY, angle)]);
+    headStops.push([98.5, headDecl(lungeX, lungeY, angle)]);
+    const initHeadDecl = headStops[0][1];
+    headStops.push([98.54, initHeadDecl]);
+    headStops.push([100, initHeadDecl]);
+    const headCss = `@keyframes snakeHead{${headStops.map(([p, d]) => `${p}%{${d}}`).join("")}}` +
+      `.snakeHead{transform-box:fill-box;transform-origin:center;animation:snakeHead ${DUR}s linear infinite}`;
+    inner += `<style>${headCss}</style>`;
     const headSize = 18;
-    inner += `<g class="snakeGame"><rect x="${-headSize / 2}" y="${-headSize / 2}" width="${headSize}" height="${headSize}" rx="5" ` +
-      `fill="${skinColour(0, 0)}" stroke="${theme.card}" stroke-width="2">` +
-      `<animate attributeName="fill" dur="${DUR}s" begin="0s" repeatCount="indefinite" ` +
-      `calcMode="linear" keyTimes="${colourKeyTimes}" values="${colourValues(0)}"/></rect>` +
-      `<circle cx="4" cy="-4" r="3.1" fill="#FFFFFF"/><circle cx="4" cy="4" r="3.1" fill="#FFFFFF"/>` +
-      `<circle cx="5" cy="-4" r="1.5" fill="#111111"/><circle cx="5" cy="4" r="1.5" fill="#111111"/>` +
-      `<animateMotion dur="${DUR}s" begin="0s" repeatCount="indefinite" rotate="auto" ` +
-      `keyPoints="${keyPoints.join(";")}" keyTimes="${headKeyTimes}" calcMode="linear" path="${routePath}"/></g>`;
+    const [initHx, initHy] = headPos(0);
+    const initAngle = Math.round(Math.atan2(initHy - traj[headIdx(0) - 1][1],
+      initHx - traj[headIdx(0) - 1][0]) * 180 / Math.PI);
+    // Base transform = start position, so a no-animation render still
+    // shows the snake correctly placed (CSS animation overrides it).
+    inner += `<g class="snakeGame"><g class="snakeHead" ` +
+      `transform="translate(${cx(initHx).toFixed(1)} ${cy(initHy).toFixed(1)}) rotate(${initAngle})">` +
+      `<rect x="${-headSize / 2}" y="${-headSize / 2}" width="${headSize}" height="${headSize}" rx="5" ` +
+      `fill="${theme.squares[6]}" stroke="${theme.card}" stroke-width="2"/>` +
+      `<circle cx="4" cy="-4" r="3.1" fill="${theme.card}"/><circle cx="4" cy="4" r="3.1" fill="${theme.card}"/>` +
+      `<circle cx="5" cy="-4" r="1.5" fill="${theme.squares[6]}"/><circle cx="5" cy="4" r="1.5" fill="${theme.squares[6]}"/>` +
+      `</g></g>`;
   }
   // Legend.
   const legendY = y0 + 7 * pitch + 26;
@@ -1223,7 +1247,7 @@ function streakCard(theme) {
     inner += text(x0 + 240, legendY + 13, "■ longest streak", { size: 16, fill: theme.secondary, cls: "f4" });
   }
   inner += `<circle class="f4" cx="${x0 + 478}" cy="${legendY + 7}" r="6" fill="#DC2626" stroke="#FFFFFF" stroke-width="1.5"/>`;
-  inner += text(x0 + 492, legendY + 13, "rainbow snake fills squares, restarts", { size: 16, fill: theme.secondary, cls: "f4" });
+  inner += text(x0 + 492, legendY + 13, "snake fills squares, restarts", { size: 16, fill: theme.secondary, cls: "f4" });
   // Side numbers.
   const sx = 940;
   inner += `<line x1="908" y1="92" x2="908" y2="${H - 44}" stroke="${theme.border}" stroke-width="2"/>`;
@@ -1339,6 +1363,10 @@ const fontRegular = await readFile(join(fontDir, "jetbrains-mono-latin-400-norma
 const fontBold = await readFile(join(fontDir, "jetbrains-mono-latin-700-normal.woff2"));
 
 async function toSvg(card) {
+  // SMIL does not run in GitHub <img> on Vi's devices (snake/about
+  // froze); every animation must be CSS. Fail the render if any
+  // SMIL element creeps back in.
+  if (/<animate/.test(card.body)) throw new Error(`SMIL found in card: ${card.title}`);
   const plainText = card.body.replace(/<[^>]+>/g, " ")
     .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"');
   const glyphs = [...new Set((plainText + card.title).split(""))].join("");
