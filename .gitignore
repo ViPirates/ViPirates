@@ -1,0 +1,5 @@
+node_modules/
+profile/data/
+preview.html
+profile/avatar.jpg
+profile/fonts/*.ttf

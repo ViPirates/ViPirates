@@ -1,0 +1,158 @@
+{
+  "_readme": "This is the ONLY file Vi edits to personalise the profile. Replace every TODO / placeholder value, fill in empty strings to make link buttons appear, then re-render (node profile/render.mjs) or push and let GitHub Actions rebuild the cards.",
+  "_placeholderFields": [
+    "location (empty = hidden)",
+    "projects (all four are 'coming soon' placeholders; change them here any time)",
+    "links.instagram / links.linkedin / links.email (empty = button hidden)",
+    "skills (filled from Vi's list 2026-12-20; edit categories/items here any time)"
+  ],
+  "username": "ViPirates",
+  "name": "VI",
+  "role": "Senior Full-Stack Software Engineer",
+  "summary": "Senior Full-Stack Software Engineer with 6+ years of experience designing, developing, optimizing, and supporting enterprise applications using C#, .NET, ASP.NET Core, Angular, SQL Server, and Azure. Experienced in scalable REST APIs, microservices, secure authentication, database performance optimization, cloud deployments, CI/CD, production support, and Agile product delivery. Hands-on experience using ChatGPT and Claude as AI-assisted engineering tools for application development, debugging, refactoring, technical documentation, test generation, and rapid experimentation. Strong track record of delivering maintainable, performance-focused solutions and collaborating across engineering teams.",
+  "tagline": "C# \u2022 .NET \u2022 Angular \u2022 Azure",
+  "location": "",
+  "about": [
+    {
+      "date": "today",
+      "message": "Building enterprise applications with C#, .NET, Angular and Azure"
+    },
+    {
+      "date": "this week",
+      "message": "Scaling REST APIs and microservices with secure authentication"
+    },
+    {
+      "date": "last month",
+      "message": "Optimizing SQL Server performance, CI/CD and cloud deployments"
+    },
+    {
+      "date": "6+ years",
+      "message": "Designing, developing and supporting enterprise software"
+    }
+  ],
+  "skills": [
+    {
+      "category": "Languages",
+      "items": [
+        "C#",
+        "SQL",
+        "JavaScript",
+        "TypeScript"
+      ]
+    },
+    {
+      "category": "Backend",
+      "items": [
+        "ASP.NET Core",
+        "ASP.NET MVC",
+        ".NET",
+        ".NET Framework",
+        "EF Core",
+        "Web API",
+        "Microservices",
+        "LINQ",
+        "REST APIs"
+      ]
+    },
+    {
+      "category": "Frontend",
+      "items": [
+        "Angular (v8+)",
+        "TypeScript",
+        "JavaScript",
+        "jQuery",
+        "Bootstrap",
+        "HTML5",
+        "CSS3"
+      ]
+    },
+    {
+      "category": "Database",
+      "items": [
+        "MySQL",
+        "SQL Server",
+        "Stored Procedures",
+        "Query Optimization",
+        "Performance Tuning"
+      ]
+    },
+    {
+      "category": "Cloud & DevOps",
+      "items": [
+        "Azure App Services",
+        "Azure Web Jobs",
+        "Azure Functions",
+        "Azure DevOps",
+        "CI/CD"
+      ]
+    },
+    {
+      "category": "Tools",
+      "items": [
+        "Git",
+        "Postman",
+        "Swagger",
+        "Visual Studio",
+        "SSMS",
+        "VS Code",
+        "JSON",
+        "REST APIs",
+        "WinForms"
+      ]
+    },
+    {
+      "category": "AI-Assisted Engineering",
+      "items": [
+        "ChatGPT",
+        "Gemini",
+        "Claude",
+        "AI-assisted coding",
+        "Debugging",
+        "Refactoring",
+        "Documentation",
+        "Test generation",
+        "Rapid prototyping"
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "description": "A new project is on the way. Details coming soon.",
+      "language": "",
+      "name": "Coming soon",
+      "placeholder": true,
+      "tags": [],
+      "url": ""
+    },
+    {
+      "description": "A new project is on the way. Details coming soon.",
+      "language": "",
+      "name": "Coming soon",
+      "placeholder": true,
+      "tags": [],
+      "url": ""
+    },
+    {
+      "description": "A new project is on the way. Details coming soon.",
+      "language": "",
+      "name": "Coming soon",
+      "placeholder": true,
+      "tags": [],
+      "url": ""
+    },
+    {
+      "description": "A new project is on the way. Details coming soon.",
+      "language": "",
+      "name": "Coming soon",
+      "placeholder": true,
+      "tags": [],
+      "url": ""
+    }
+  ],
+  "links": {
+    "email": "",
+    "github": "https://github.com/ViPirates",
+    "instagram": "",
+    "linkedin": ""
+  }
+}
