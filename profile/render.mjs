@@ -1114,35 +1114,46 @@ function streakCard(theme, themeName) {
     const HOLD = 1.2;
     const cx = (wi) => x0 + wi * pitch + cell / 2;
     const cy = (di) => y0 + di * pitch + cell / 2;
-    // Accelerating step times, normalised so the grid fills at ~129s
-    // (+2 growth per dot, Vi 2026-12-20: long play, score +1 per dot).
-    const weights = [];
-    let weightSum = 0;
-    for (let step = 0; step < sim.steps; step++) {
-      const u = sim.steps === 1 ? 1 : step / (sim.steps - 1);
-      const w = 1.45 + (0.65 - 1.45) * u;
-      weights.push(w); weightSum += w;
-    }
-    const TRAVEL = 128; // +2 growth: longer game, ~135s loop
+    // Standard speed curve (Vi, 2026-12-20): slow at the start,
+    // faster as the snake grows from eating -- speed is a function
+    // of current length, integrated step by step (dt = 1/speed).
+    // 3 cells/sec at length 5, rising smoothly to 12 cells/sec at
+    // full length 370; the 0.6 exponent keeps the early game calm
+    // while still finishing the long +2-growth game in ~4 minutes.
+    const SPEED_START = 3, SPEED_END = 12; // cells per second
+    const speedAtLength = (len) => {
+      const p = Math.min(1, Math.max(0,
+        (len - sim.lengths[0]) / Math.max(1, sim.length - sim.lengths[0])));
+      return SPEED_START + (SPEED_END - SPEED_START) * Math.pow(p, 0.6);
+    };
     const timeAtStep = [HOLD];
     let clock = HOLD;
     for (let step = 0; step < sim.steps; step++) {
-      clock += (weights[step] / weightSum) * TRAVEL;
+      const lenNow = (sim.lengths[step] + sim.lengths[step + 1]) / 2;
+      clock += 1 / speedAtLength(lenNow);
       timeAtStep.push(clock);
     }
     const fullTime = clock;
     const touchTime = fullTime + 0.35; // head lunges into the tail
     const fadeStart = touchTime + 1.9;
     const fadeEnd = fadeStart + 1.2;
-    const DUR = Math.ceil(fadeEnd + 1.4);
+    // Jump back to the initial state while faded out, then hold the
+    // starting frame briefly so the loop restarts point-first.
+    // (Derived from times, not fixed percentages: the slower speed
+    // curve lengthens the loop, which broke the old 98.5% stops.)
+    const resetAt = fadeEnd + 0.35;
+    const resetDone = resetAt + 0.08;
+    const DUR = Math.round((resetDone + 1.6) * 100) / 100;
     const pct = (t) => ((t / DUR) * 100).toFixed(2);
     const eatTimes = sim.eatSteps.map((st) => timeAtStep[st]);
     if (!globalThis.__snakeLogged) {
       globalThis.__snakeLogged = true;
       console.log(`perfect snake: ${sim.steps} steps, ${sim.dots} dots, length ${sim.length}/371 ` +
         `(${(sim.coverage * 100).toFixed(1)}% cover), A* steps ${sim.bfsSteps}, ` +
-        `shortcuts ${sim.shortcuts}, self-collisions 0; loop ${DUR}s, hold ${HOLD}s, ` +
-        `full at ${fullTime.toFixed(1)}s, tail touch ${touchTime.toFixed(1)}s`);
+        `shortcuts ${sim.shortcuts}, self-collisions 0; loop ${DUR.toFixed(1)}s, hold ${HOLD}s, ` +
+        `full at ${fullTime.toFixed(1)}s, tail touch ${touchTime.toFixed(1)}s; ` +
+        `speed cells/s len5=${speedAtLength(5).toFixed(1)} len100=${speedAtLength(100).toFixed(1)} ` +
+        `len200=${speedAtLength(200).toFixed(1)} len370=${speedAtLength(370).toFixed(1)}`);
     }
 
     let css = "";
@@ -1153,7 +1164,7 @@ function streakCard(theme, themeName) {
       const full = fi === 0 ? 0 : eatTimes[fi - 1];
       if (fi === 0) {
         css += `@keyframes food0{0%,${pct(t)}%{opacity:1;transform:scale(1)}` +
-          `${pct(t + 0.25)}%,98.60%{opacity:0;transform:scale(.3)}100%{opacity:1;transform:scale(1)}}`;
+          `${pct(t + 0.25)}%,${pct(resetAt)}%{opacity:0;transform:scale(.3)}${pct(resetDone)}%,100%{opacity:1;transform:scale(1)}}`;
       } else {
         css += `@keyframes food${fi}{0%,${pct(appear)}%{opacity:0;transform:scale(.3)}` +
           `${pct(full)}%,${pct(t)}%{opacity:1;transform:scale(1)}` +
@@ -1162,7 +1173,7 @@ function streakCard(theme, themeName) {
       css += `.food${fi}{transform-box:fill-box;transform-origin:center;animation:food${fi} ${DUR}s linear infinite}`;
     });
     css += `@keyframes snakeReset{0%,${pct(fadeStart)}%{opacity:1}` +
-      `${pct(fadeEnd)}%,98.50%{opacity:0}100%{opacity:1}}`;
+      `${pct(fadeEnd)}%,${pct(resetAt)}%{opacity:0}100%{opacity:1}}`;
     css += `.snakeGame{animation:snakeReset ${DUR}s linear infinite}`;
     inner += `<style>${css}</style>`;
 
@@ -1255,7 +1266,7 @@ function streakCard(theme, themeName) {
     };
     const taperDecl = (f, len) =>
       `opacity:${(1 - 0.25 * f).toFixed(2)};transform:scale(${(1.06 - 0.64 * f).toFixed(2)});fill:${rainbowFill(len, f)}`;
-    const EPS = 0.04; // percent, ~38ms on/off edge
+    const EPS = Number((5.4 / DUR).toFixed(3)); // percent, ~54ms on/off edge
     const pctN = (t) => Number(((t / DUR) * 100).toFixed(3));
     const classByKeyframes = new Map();
     let snakeCss = `.sc{transform-box:fill-box;transform-origin:center}`;
@@ -1273,10 +1284,10 @@ function streakCard(theme, themeName) {
           if (iv.exit < fadeStart) stops.push([pctN(iv.exit) + EPS, "opacity:0"]);
         }
         // Jump back to the initial state while the reset fade hides
-        // the card (98.5%..98.54%), so the loop restarts point-first.
+        // the card (resetAt..resetDone), so the loop restarts point-first.
         const initDecl = initiallyOn ? taperDecl(ivs[0].points[0].f, ivs[0].points[0].len) : "opacity:0";
-        stops.push([98.5, stops[stops.length - 1][1]]);
-        stops.push([98.54, initDecl]);
+        stops.push([pctN(resetAt), stops[stops.length - 1][1]]);
+        stops.push([pctN(resetDone), initDecl]);
         stops.push([100, initDecl]);
         const kf = stops.map(([p, d]) => `${p}%{${d}}`).join("");
         let cls = classByKeyframes.get(kf);
@@ -1339,9 +1350,9 @@ function streakCard(theme, themeName) {
     const lungeX = cx((headCell[0] + tailCell[0]) / 2);
     const lungeY = cy((headCell[1] + tailCell[1]) / 2);
     headStops.push([pctN(touchTime), headDecl(lungeX, lungeY, angle)]);
-    headStops.push([98.5, headDecl(lungeX, lungeY, angle)]);
+    headStops.push([pctN(resetAt), headDecl(lungeX, lungeY, angle)]);
     const initHeadDecl = headStops[0][1];
-    headStops.push([98.54, initHeadDecl]);
+    headStops.push([pctN(resetDone), initHeadDecl]);
     headStops.push([100, initHeadDecl]);
     // Head rainbow fill by snake size (CSS keyframes, sampled at
     // every eat + start/full so the hue shift tracks growth).
@@ -1349,8 +1360,8 @@ function streakCard(theme, themeName) {
     sim.eatSteps.forEach((st) => {
       headFillStops.push([pctN(timeAtStep[st]), `fill:${rainbowFill(sim.lengths[st], 0)}`]);
     });
-    headFillStops.push([98.5, `fill:${rainbowFill(sim.length, 0)}`]);
-    headFillStops.push([98.54, `fill:${rainbowFill(sim.lengths[0], 0)}`]);
+    headFillStops.push([pctN(resetAt), `fill:${rainbowFill(sim.length, 0)}`]);
+    headFillStops.push([pctN(resetDone), `fill:${rainbowFill(sim.lengths[0], 0)}`]);
     headFillStops.push([100, `fill:${rainbowFill(sim.lengths[0], 0)}`]);
     const headCss = `@keyframes snakeHead{${headStops.map(([p, d]) => `${p}%{${d}}`).join("")}}` +
       `.snakeHead{transform-box:fill-box;transform-origin:center;animation:snakeHead ${DUR}s linear infinite}` +
@@ -1387,7 +1398,7 @@ function streakCard(theme, themeName) {
     // per score state (0, 1, 2, ... +1 per dot eaten), each with an
     // opacity window that opens exactly at that dot's eat time and
     // closes at the next, flashing red on the update. Final score
-    // holds through the tail-touch pause and resets to 0 at 98.54%,
+    // holds through the tail-touch pause and resets to 0 at resetDone,
     // the same hidden moment the snake jumps back for the restart.
     const scoreY = y0 + 7 * pitch + 26; // = legendY below
     let scoreCss = "";
@@ -1400,8 +1411,8 @@ function streakCard(theme, themeName) {
         stops.push([0, "opacity:1"]);
         stops.push([pctN(end) - EPS, "opacity:1"]);
         stops.push([pctN(end), "opacity:0"]);
-        stops.push([98.5, "opacity:0"]);
-        stops.push([98.54, "opacity:1"]);
+        stops.push([pctN(resetAt), "opacity:0"]);
+        stops.push([pctN(resetDone), "opacity:1"]);
         stops.push([100, "opacity:1"]);
       } else if (end !== null) {
         stops.push([0, "opacity:0"]);
@@ -1418,8 +1429,8 @@ function streakCard(theme, themeName) {
         stops.push([pctN(start) - EPS, "opacity:0"]);
         stops.push([pctN(start), "opacity:1;fill:#DC2626"]);
         stops.push([pctN(start + 0.45), `opacity:1;fill:${theme.text}`]);
-        stops.push([98.5, "opacity:1"]);
-        stops.push([98.54, "opacity:0"]);
+        stops.push([pctN(resetAt), "opacity:1"]);
+        stops.push([pctN(resetDone), "opacity:0"]);
         stops.push([100, "opacity:0"]);
       }
       scoreCss += `@keyframes score${i}{${stops.map(([p, d]) => `${p}%{${d}}`).join("")}}` +
