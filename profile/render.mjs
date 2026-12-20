@@ -1314,37 +1314,55 @@ function streakCard(theme, themeName) {
     });
 
     // Head: biggest segment, CSS transform translate + rotate along
-    // the exact simulated path (one keyframe stop per step, angles
-    // unwrapped so turns never swing the long way round). Holds
-    // still for HOLD, lunges into the tail, pauses, then jumps back
-    // while faded out for the restart.
+    // the exact simulated path. Orientation is the direction of the
+    // interval being travelled and stays EXACTLY axis-aligned
+    // (0/90/180/270) through every straight run: at a corner there
+    // are two stops at the same position -- arrival with the old
+    // angle, then +SNAP seconds later with the new angle -- so the
+    // head snap-turns at the corner instead of CSS interpolating
+    // the rotation across the whole next run (that left the mouth,
+    // eyes and tongue tilted/cross while moving straight; Vi,
+    // 2026-12-21). Angles unwrapped so turns never swing long way.
+    // Holds still for HOLD, lunges into the tail, pauses, then
+    // jumps back while faded out for the restart.
     const headPos = (s) => traj[headIdx(s)];
-    let angle = 0, prevAngle = null;
+    const SNAP = 0.06; // seconds for the corner snap-turn
+    // Direction of travel during interval s -> s+1 (final step keeps
+    // its incoming direction).
+    const dirAngle = [];
+    let prevAngle = null;
+    for (let s = 0; s <= sim.steps; s++) {
+      const [hx, hy] = headPos(s);
+      const [tx, ty] = s < sim.steps ? headPos(s + 1) : headPos(s);
+      const [fx, fy] = s < sim.steps ? [hx, hy] : headPos(s - 1);
+      let a = Math.atan2(ty - fy, tx - fx) * 180 / Math.PI;
+      if (prevAngle !== null) {
+        while (a - prevAngle > 180) a -= 360;
+        while (a - prevAngle < -180) a += 360;
+      }
+      dirAngle.push(a); prevAngle = a;
+    }
+    let angle = dirAngle[sim.steps];
     const headStops = [];
     const headDecl = (x, y, ang) =>
       `transform:translate(${x.toFixed(1)}px,${y.toFixed(1)}px) rotate(${Math.round(ang)}deg)`;
     for (let s = 0; s <= sim.steps; s++) {
       const [hx, hy] = headPos(s);
-      const [px, py] = s === 0 ? traj[headIdx(0) - 1] : headPos(s - 1);
-      let a = Math.atan2(hy - py, hx - px) * 180 / Math.PI;
-      if (prevAngle !== null) {
-        while (a - prevAngle > 180) a -= 360;
-        while (a - prevAngle < -180) a += 360;
+      if (s === 0) {
+        headStops.push([0, headDecl(cx(hx), cy(hy), dirAngle[0])]);
+        continue;
       }
-      angle = a; prevAngle = a;
-      if (s === 0) headStops.push([0, headDecl(cx(hx), cy(hy), angle)]);
-      // Stop only at corner cells (next step turns) and the final
-      // step: CSS interpolates straight runs along the exact path,
-      // far fewer keyframes at +2 growth. Angle at a corner stop is
-      // the incoming direction; rotation to the new direction then
-      // interpolates over the next run's first moments.
-      const corner = s < sim.steps && (() => {
-        const [nx, ny] = headPos(s + 1);
-        return Math.sign(nx - hx) !== Math.sign(hx - px) ||
-          Math.sign(ny - hy) !== Math.sign(hy - py);
-      })();
-      if (corner || s === sim.steps)
-        headStops.push([pctN(timeAtStep[s]), headDecl(cx(hx), cy(hy), angle)]);
+      const turned = dirAngle[s] !== dirAngle[s - 1];
+      if (turned) {
+        // Arrival at the corner still facing the old direction,
+        // then snap to the new direction in place.
+        headStops.push([pctN(timeAtStep[s]), headDecl(cx(hx), cy(hy), dirAngle[s - 1])]);
+        headStops.push([pctN(timeAtStep[s] + SNAP), headDecl(cx(hx), cy(hy), dirAngle[s])]);
+      } else if (s === sim.steps) {
+        headStops.push([pctN(timeAtStep[s]), headDecl(cx(hx), cy(hy), dirAngle[s])]);
+      }
+      // Straight-run interior steps need no stop: position and the
+      // constant axis-aligned angle interpolate exactly.
     }
     const headCell = sim.finalBody[0], tailCell = sim.finalBody[sim.finalBody.length - 1];
     const lungeX = cx((headCell[0] + tailCell[0]) / 2);
@@ -1364,7 +1382,11 @@ function streakCard(theme, themeName) {
     headFillStops.push([pctN(resetDone), `fill:${rainbowFill(sim.lengths[0], 0)}`]);
     headFillStops.push([100, `fill:${rainbowFill(sim.lengths[0], 0)}`]);
     const headCss = `@keyframes snakeHead{${headStops.map(([p, d]) => `${p}%{${d}}`).join("")}}` +
-      `.snakeHead{transform-box:fill-box;transform-origin:center;animation:snakeHead ${DUR}s linear infinite}` +
+      // transform-origin 0 0: rotate about the head centre (local
+      // 0,0), NOT fill-box centre -- the tongue extends the group
+      // bbox, so fill-box centre offset the pivot and swung the
+      // mouth cross at turns.
+      `.snakeHead{transform-origin:0 0;animation:snakeHead ${DUR}s linear infinite}` +
       `@keyframes snakeHeadFill{${headFillStops.map(([p, d]) => `${p}%{${d}}`).join("")}}` +
       `.snakeHeadRect{animation:snakeHeadFill ${DUR}s linear infinite}` +
       // Tongue in/out (Vi, 2026-12-20): pink forked tongue flicks
