@@ -577,11 +577,16 @@ function stackCard(theme, themeName = "light") {
       const ty = blockY + row * (tileH + tileGap);
       tileOrder++;
       // Full square block: flat offset fill, big logo centred in the
-      // upper part, label under it. ALL tiles ease in TOGETHER in one
-      // motion (Vi, 2026-12-20: no flip, no tilt) and stay visible.
+      // upper part, label under it. Tiles ease in together and stay.
+      // Icon gets the SAME build/hold/erase/rebuild loop as the header
+      // photo + VI squares (Vi, 2026-12-20); tile + label stay steady
+      // so skills remain readable while icons cycle.
+      const eb = bucket(tileOrder - 1, totalTiles);
       inner += `<g class="tile f0">` +
         `<rect x="${x}" y="${ty}" width="${tileW}" height="${tileH}" rx="14" fill="${theme.tile}"/>` +
-        iconSvg(item, x + (tileW - 42) / 2, ty + 14, 42, theme.text, themeName);
+        `<g class="e${eb}">` +
+        iconSvg(item, x + (tileW - 42) / 2, ty + 14, 42, theme.text, themeName) +
+        `</g>`;
       const label = wrapText(item, 11).slice(0, 2);
       const ly = ty + 78 - (label.length - 1) * 9;
       label.forEach((line, li) => {
@@ -594,28 +599,41 @@ function stackCard(theme, themeName = "light") {
   return frame(theme, W, H, inner, "Skills");
 }
 
-// Stats: clean big-number blocks (the original design, Vi 2026-12-20),
-// real GitHub numbers only, animated with a simple ease-in.
+// Stats exactly like the original reference (SPEC.md card 4, Vi
+// 2026-12-20): towers of contribution blocks dropping in, number on
+// top, log scale. Real GitHub numbers only, ease-in.
 function statsCard(theme) {
   const W = 630, H = 360;
   let inner = cardTitle(theme, "STATS", W, sample);
-  const blocks = [
-    ["Commits", data.commits], ["Pull requests", data.pullRequests],
-    ["Issues", data.issues], ["Stars", data.stars],
-    ["Repos", data.repos], ["Followers", data.followers],
+  const metrics = [
+    ["Commits", data.commits], ["PRs", data.pullRequests],
+    ["Issues", data.issues], ["Stars", data.stars], ["Repos", data.repos],
   ];
-  const tileW = (W - 88 - 24) / 3, tileH = 104;
-  blocks.forEach(([label, rawValue], i) => {
-    const col = i % 3, row = Math.floor(i / 3);
-    const x = 44 + col * (tileW + 12), y = 92 + row * (tileH + 16);
-    const b = 2 + i * 2;
-    inner += `<rect class="f${b}" x="${x}" y="${y}" width="${tileW}" height="${tileH}" rx="16" fill="${theme.tile}"/>`;
-    inner += square(x + tileW - 34, y + 18, 14, theme.squares[6], b, 4);
-    inner += text(x + 20, y + 66, String(rawValue ?? 0),
-      { size: 42, fill: theme.text, weight: 700, cls: `f${b}` });
-    inner += text(x + 20, y + 90, label.toUpperCase(),
-      { size: 15, fill: theme.secondary, weight: 700, spacing: 2, cls: `f${b}` });
+  const baseY = 292, maxBlocks = 9, block = 17, gap = 4, pitch = block + gap;
+  const colW = (W - 88) / metrics.length;
+  const maxVal = Math.max(1, ...metrics.map(([, v]) => v ?? 0));
+  metrics.forEach(([label, rawValue], i) => {
+    const value = rawValue ?? 0;
+    const cx = 44 + colW * i + colW / 2;
+    const blocks = value <= 0 ? 0
+      : Math.max(1, Math.round((Math.log10(value + 1) / Math.log10(maxVal + 1)) * maxBlocks));
+    // faint empty column behind, like empty contribution squares
+    for (let k = 0; k < maxBlocks; k++) {
+      inner += square(cx - block / 2, baseY - (k + 1) * pitch + gap, block,
+        theme.squares[0], bucket(k, maxBlocks), 4);
+    }
+    for (let k = 0; k < blocks; k++) {
+      const shade = theme.squares[Math.min(6, 2 + Math.floor((k / maxBlocks) * 5))];
+      inner += square(cx - block / 2, baseY - (k + 1) * pitch + gap, block,
+        shade, bucket(i * maxBlocks + k, metrics.length * maxBlocks), 4);
+    }
+    const topY = baseY - maxBlocks * pitch;
+    inner += text(cx, topY - 12, String(value),
+      { size: 30, fill: theme.text, weight: 700, anchor: "middle", cls: `f${2 + i * 2}` });
+    inner += text(cx, baseY + 30, label.toUpperCase(),
+      { size: 15, fill: theme.secondary, weight: 700, spacing: 2, anchor: "middle", cls: `f${2 + i * 2}` });
   });
+  inner += `<line x1="44" y1="${baseY + 6}" x2="${W - 44}" y2="${baseY + 6}" stroke="${theme.border}" stroke-width="2"/>`;
   return frame(theme, W, H, inner, "GitHub stats");
 }
 
