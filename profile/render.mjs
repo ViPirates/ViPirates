@@ -1034,9 +1034,16 @@ function streakCard(theme) {
   // A dash window [headArc-bodyArc, headArc] slides along the route,
   // so movement is smooth cell-by-cell, the body follows the exact
   // head path around corners, and the tail vacates continuously --
-  // no popping squares, no jumps. Black snake on light, white on
-  // dark (Vi kept white); red blinking dot in both modes, shown
-  // first with a 1.2s hold, next dot before the previous is eaten.
+  // no popping squares, no jumps. Rainbow RGB skin (Vi,
+  // 2026-12-20): layers coloured along the spectrum head -> tail,
+  // and the palette itself shifts with snake length -- a short
+  // snake is green/yellow-green, a medium one blue -> amber, a
+  // long one full rainbow magenta -> orange. Head hue rotates
+  // 120deg (green) -> 320deg (magenta) as length grows, never
+  // reaching the food dot's red; the dot also gets a white ring
+  // so it stands out against any body colour. Same skin in both
+  // modes (dark theme elsewhere stays white); red blinking dot
+  // shown first with a 1.2s hold, next dot before previous eaten.
   {
     const sim = simulateSmartSnake();
     const HOLD = 1.2;
@@ -1123,13 +1130,47 @@ function streakCard(theme) {
     const resetTimes = [(fadeEnd / DUR).toFixed(4), "0.9850", "0.9851", "1"];
     const allKeyTimes = [...keyTimes, ...resetTimes].join(";");
 
+    // Rainbow RGB skin, shifting with snake size: head hue rotates
+    // green (120) -> cyan -> blue -> magenta (320) as length grows
+    // to full, while the spectrum span across the body widens
+    // 50deg -> 300deg, so a short snake reads green/yellow-green,
+    // a medium one blue/cyan/green/amber and a long one full
+    // rainbow. Head never reaches red, so the red dot stays clear.
+    const hslHex = (h, s, l) => {
+      h = ((h % 360) + 360) % 360 / 360; s /= 100; l /= 100;
+      const f = (n) => {
+        const k = (n + h * 12) % 12;
+        const a = s * Math.min(l, 1 - l);
+        return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))))
+          .toString(16).padStart(2, "0");
+      };
+      return `#${f(0)}${f(8)}${f(4)}`.toUpperCase();
+    };
+    const darkCard = theme.card !== "#FFFFFF";
+    const skinColour = (fMid, st) => {
+      const g = Math.min(1, sim.lengths[st] / sim.length);
+      const hue = (120 + 200 * g) - fMid * (50 + 250 * g);
+      return hslHex(hue, darkCard ? 90 : 85,
+        (darkCard ? 60 : 44) + 6 * fMid);
+    };
+    // Colour keys sampled coarser than geometry (every 8th sample):
+    // hue moves slowly, so the shift stays smooth and file small.
+    const colourSteps = sampleSteps.filter((_, i) => i % 8 === 0);
+    if (colourSteps[colourSteps.length - 1] !== sim.steps) colourSteps.push(sim.steps);
+    const colourKeyTimes = [...colourSteps.map((st) => (timeAtStep[st] / DUR).toFixed(4)),
+      ...resetTimes].join(";");
+    const colourValues = (fMid) => {
+      const vals = colourSteps.map((st) => skinColour(fMid, st));
+      return [...vals, vals[vals.length - 1], vals[vals.length - 1], vals[0], vals[0]].join(";");
+    };
+
     // Tapered body layers, tail slice first so head slices paint over.
     const LAYERS = 16, HEAD_W = 13.8, TAIL_RATIO = 0.35;
     let bodyLayers = "";
     for (let k = LAYERS - 1; k >= 0; k--) {
       const f0 = k / LAYERS, f1 = (k + 1) / LAYERS, fMid = (f0 + f1) / 2;
       const width = HEAD_W * (1 - (1 - TAIL_RATIO) * Math.pow(fMid, 1.25));
-      const opacity = 0.96 - 0.46 * fMid;
+      const opacity = 0.98 - 0.23 * fMid;
       const dashVals = [], offsetVals = [];
       const pushState = (st) => {
         const headArc = initArc + st * pitch;
@@ -1146,7 +1187,7 @@ function streakCard(theme) {
       const initDash = dashVals[0], initOff = offsetVals[0];
       dashVals.push(finalDash, finalDash, initDash, initDash);
       offsetVals.push(finalOff, finalOff, initOff, initOff);
-      bodyLayers += `<use href="#snakeRoute" fill="none" stroke="${theme.text}" ` +
+      bodyLayers += `<use href="#snakeRoute" fill="none" stroke="${skinColour(fMid, 0)}" ` +
         `stroke-opacity="${opacity.toFixed(2)}" stroke-width="${width.toFixed(1)}" ` +
         `stroke-linejoin="round" stroke-linecap="butt" ` +
         `stroke-dasharray="${initDash}" stroke-dashoffset="${initOff}">` +
@@ -1154,6 +1195,8 @@ function streakCard(theme) {
         `repeatCount="indefinite" calcMode="linear" keyTimes="${allKeyTimes}" values="${dashVals.join(";")}"/>` +
         `<animate attributeName="stroke-dashoffset" dur="${DUR}s" begin="0s" ` +
         `repeatCount="indefinite" calcMode="linear" keyTimes="${allKeyTimes}" values="${offsetVals.join(";")}"/>` +
+        `<animate attributeName="stroke" dur="${DUR}s" begin="0s" ` +
+        `repeatCount="indefinite" calcMode="linear" keyTimes="${colourKeyTimes}" values="${colourValues(fMid)}"/>` +
         `</use>`;
     }
     inner += `<defs><path id="snakeRoute" d="${routePath}"/></defs>`;
@@ -1162,7 +1205,7 @@ function streakCard(theme) {
     // Red blinking food dots at the simulated spawn positions.
     sim.foods.slice(0, eatTimes.length).forEach(([fa, fb], fi) => {
       inner += `<g class="food${fi}"><g class="foodBlink">` +
-        `<circle cx="${cx(fa)}" cy="${cy(fb)}" r="9" fill="#DC2626" stroke="${theme.card}" stroke-width="2.5"/>` +
+        `<circle cx="${cx(fa)}" cy="${cy(fb)}" r="9" fill="#DC2626" stroke="#FFFFFF" stroke-width="3"/>` +
         `<circle cx="${cx(fa)}" cy="${cy(fb)}" r="3" fill="#FFFFFF"/></g></g>`;
     });
 
@@ -1178,8 +1221,11 @@ function streakCard(theme) {
       (touchTime / DUR).toFixed(4), "0.9850", "0.9851", "1"].join(";");
     const headSize = 18;
     inner += `<g class="snakeGame"><rect x="${-headSize / 2}" y="${-headSize / 2}" width="${headSize}" height="${headSize}" rx="5" ` +
-      `fill="${theme.text}" stroke="${theme.card}" stroke-width="2"/>` +
-      `<circle cx="4" cy="-4" r="2.6" fill="${theme.card}"/><circle cx="4" cy="4" r="2.6" fill="${theme.card}"/>` +
+      `fill="${skinColour(0, 0)}" stroke="${theme.card}" stroke-width="2">` +
+      `<animate attributeName="fill" dur="${DUR}s" begin="0s" repeatCount="indefinite" ` +
+      `calcMode="linear" keyTimes="${colourKeyTimes}" values="${colourValues(0)}"/></rect>` +
+      `<circle cx="4" cy="-4" r="3.1" fill="#FFFFFF"/><circle cx="4" cy="4" r="3.1" fill="#FFFFFF"/>` +
+      `<circle cx="5" cy="-4" r="1.5" fill="#111111"/><circle cx="5" cy="4" r="1.5" fill="#111111"/>` +
       `<animateMotion dur="${DUR}s" begin="0s" repeatCount="indefinite" rotate="auto" ` +
       `keyPoints="${keyPoints.join(";")}" keyTimes="${headKeyTimes}" calcMode="linear" path="${routePath}"/></g>`;
   }
@@ -1193,8 +1239,8 @@ function streakCard(theme) {
   if (longest.length > 0) {
     inner += text(x0 + 240, legendY + 13, "■ longest streak", { size: 16, fill: theme.secondary, cls: "f4" });
   }
-  inner += `<circle class="f4" cx="${x0 + 478}" cy="${legendY + 7}" r="6" fill="#DC2626"/>`;
-  inner += text(x0 + 492, legendY + 13, "perfect snake fills squares, restarts", { size: 16, fill: theme.secondary, cls: "f4" });
+  inner += `<circle class="f4" cx="${x0 + 478}" cy="${legendY + 7}" r="6" fill="#DC2626" stroke="#FFFFFF" stroke-width="1.5"/>`;
+  inner += text(x0 + 492, legendY + 13, "rainbow snake fills squares, restarts", { size: 16, fill: theme.secondary, cls: "f4" });
   // Side numbers.
   const sx = 940;
   inner += `<line x1="908" y1="92" x2="908" y2="${H - 44}" stroke="${theme.border}" stroke-width="2"/>`;
