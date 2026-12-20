@@ -737,9 +737,15 @@ function languagesCard(theme, themeName = "light") {
 //    d(head,candidate) < d(head,tail) - buffer, where buffer is a
 //    fixed margin plus pending growth -- the head can never jump
 //    past its tail or trap itself.
-//  - Route to the dot is A*/BFS shortest path constrained by that
-//    invariant (shortest legal shortcut); fallback is the safe move
-//    closest to the dot, else follow the cycle.
+//  - Route to the dot is A* shortest path constrained by that
+//    invariant (shortest legal shortcut), accepted only if the
+//    head can still reach its tail after eating (classic
+//    safe-search tail-reach check); fallback is the safe move with
+//    the smallest Manhattan distance to the dot, straight-ahead
+//    first. A dot straight ahead in the same row/column with a
+//    clear, legal straight path is always taken straight -- no
+//    curves (Vi, 2026-12-20). Dots also spawn biased to the same
+//    row ahead when a straight legal approach exists.
 //  - Shortcuts stop once the board is >60% full; then it winds the
 //    cycle to fill the remaining squares.
 // The cycle itself is randomised (macro-block perimeters merged along
@@ -751,7 +757,7 @@ function languagesCard(theme, themeName = "light") {
 let smartSnakeCache = null;
 function simulateSmartSnake() {
   if (smartSnakeCache) return smartSnakeCache;
-  const COLS = 53, ROWS = 7, EXCLUDE = "52,6", GROWTH = 10, SEED = 103;
+  const COLS = 53, ROWS = 7, EXCLUDE = "52,6", GROWTH = 10, SEED = 42; // seed picked by metrics scan
   const key = (x, y) => x + "," + y;
   // Deterministic RNG (mulberry32) for cycle shape + dot spawns.
   let seedState = SEED >>> 0;
@@ -859,17 +865,38 @@ function simulateSmartSnake() {
   const foods = [], eatSteps = [], headPath = [body[0]], lengths = [body.length];
   const margin = (len) => (len < N * 0.85 ? 1 : 0);
   const skippedOf = (b) => (N - b.length) - (dist(b[0], b[b.length - 1]) - 1);
+  let food = null;
   function spawn() {
     const bs = new Set(body.map((c) => key(...c)));
     const gap = dist(body[0], body[body.length - 1]);
     let cand = cyc.filter((c) => !bs.has(key(...c)) &&
       dist(body[0], c) >= 8 && dist(body[0], c) <= Math.min(55, gap - 2));
     if (!cand.length) cand = cyc.filter((c) => !bs.has(key(...c)));
-    const f = cand.length ? cand[Math.floor(rand() * cand.length)] : null;
+    // Bias spawns to the same row ahead of the head when the straight
+    // approach is clear and every straight step is legal, so the
+    // snake visibly dashes straight at the dot (Vi, 2026-12-20).
+    let f = null;
+    const head = body[0], dir = [head[0] - body[1][0], head[1] - body[1][1]];
+    const straight = cand.filter((c) => {
+      if (dir[1] !== 0 || c[1] !== head[1] || Math.sign(c[0] - head[0]) !== dir[0]) return false;
+      let b = body, p = pending, x = head[0];
+      while (x !== c[0]) {
+        x += dir[0];
+        const r = legal(b, p, [x, head[1]]);
+        if (!r) return false;
+        b = r.body; p = r.pending;
+      }
+      return true;
+    });
+    if (straight.length && rand() < 0.75) {
+      straight.sort((a, b) => Math.abs(a[0] - head[0]) - Math.abs(b[0] - head[0]));
+      f = straight[Math.min(straight.length - 1, Math.floor(rand() * 3))];
+    }
+    if (!f) f = cand.length ? cand[Math.floor(rand() * cand.length)] : null;
     if (f) foods.push(f);
     return f;
   }
-  let food = spawn();
+  food = spawn();
   // Legal move: spec invariant d(head,cand) < d(head,tail) - buffer
   // (buffer = margin + pending growth), plus a skipped-squares budget
   // that shrinks to zero in the endgame so pockets always flush out.
@@ -879,7 +906,7 @@ function simulateSmartSnake() {
     const d = dist(b[0], n);
     if (d === 0) return null;
     const fill = b.length / N;
-    let np = p + (key(...n) === key(...food) ? GROWTH : 0);
+    let np = p + (food && key(...n) === key(...food) ? GROWTH : 0);
     const buffer = margin(b.length) + Math.min(np, N - b.length);
     const finalFill = b.length + np >= N - skippedOf(b);
     if (d >= gap - buffer && !(d === 1 && finalFill)) {
@@ -891,30 +918,53 @@ function simulateSmartSnake() {
     const newGap = dist(nb[0], nb[nb.length - 1]);
     if (nb.length < N && newGap <= np && nb.length + np < N) return null;
     const skipped = skippedOf(nb);
-    const K = fill < 0.4 ? 36 : fill < 0.6 ? 14 : 0;
-    if (skipped > K && d > 1) return null;
+    const K = fill < 0.3 ? 120 : fill < 0.45 ? 60 : fill < 0.6 ? 25 : 0;
+    // Pocket-flush moves (that reduce skipped squares) stay legal
+    // even over budget, so pockets always recover.
+    if (skipped > K && d > 1 && skipped >= skippedOf(b)) return null;
     return { body: nb, pending: np, d, skipped };
+  }
+  // Tail-reach safety (safe-search): BFS head -> tail through free
+  // cells, tail cell allowed since it vacates. If the head can
+  // reach its tail after eating, it can never be boxed in.
+  function tailReachable(b) {
+    const tail = b[b.length - 1];
+    const bs = new Set(b.slice(0, -1).map((c) => key(...c)));
+    const q = [b[0]], seen = new Set([key(...b[0])]);
+    while (q.length) {
+      const c = q.shift();
+      if (key(...c) === key(...tail)) return true;
+      for (const n of nbrs(c)) {
+        const k = key(...n);
+        if (seen.has(k) || bs.has(k)) continue;
+        seen.add(k); q.push(n);
+      }
+    }
+    return false;
   }
   // A* shortest path to the dot; every step must be legal in the
   // simulated state, so the route is the shortest legal shortcut.
+  // Small turn penalty tie-breaks toward straight runs; the route
+  // is accepted only if the tail stays reachable after eating.
   function astarPath(start, goal, b, p) {
     const h = (c) => Math.abs(c[0] - goal[0]) + Math.abs(c[1] - goal[1]);
-    const open = [{ c: start, b, p, path: [], g: 0 }];
+    const open = [{ c: start, b, p, path: [], g: 0, dir: [start[0] - b[1][0], start[1] - b[1][1]] }];
     const seen = new Map([[key(...start), 0]]);
     while (open.length) {
       let bi = 0;
       for (let i = 1; i < open.length; i++)
         if (open[i].g + h(open[i].c) < open[bi].g + h(open[bi].c)) bi = i;
       const cur = open.splice(bi, 1)[0];
-      if (key(...cur.c) === key(...goal) && cur.path.length) return cur.path;
+      if (key(...cur.c) === key(...goal) && cur.path.length && tailReachable(cur.b)) return cur.path;
       if (cur.path.length > 90) continue;
       for (const n of nbrs(cur.c)) {
         const r = legal(cur.b, cur.p, n);
         if (!r) continue;
-        const g = cur.g + 1;
+        const nd = [n[0] - cur.c[0], n[1] - cur.c[1]];
+        const g = cur.g + 1 + ((nd[0] !== cur.dir[0] || nd[1] !== cur.dir[1]) ? 0.08 : 0);
         if (seen.has(key(...n)) && seen.get(key(...n)) <= g) continue;
         seen.set(key(...n), g);
-        open.push({ c: n, b: r.body, p: r.pending, path: [...cur.path, n], g });
+        open.push({ c: n, b: r.body, p: r.pending, path: [...cur.path, n], g, dir: nd });
       }
     }
     return null;
@@ -924,7 +974,21 @@ function simulateSmartSnake() {
     const head = body[0];
     const fill = body.length / N;
     let nxt = null;
-    if (fill <= 0.6) {
+    // Direct straight dash: dot in the same row/column, clear path,
+    // every straight step legal and tail reachable after eating --
+    // go straight cell-by-cell, never curve away (Vi, 2026-12-20).
+    if (head[0] === food[0] || head[1] === food[1]) {
+      const dx = Math.sign(food[0] - head[0]), dy = Math.sign(food[1] - head[1]);
+      let b = body, p = pending, ok = true, cx = head[0], cy = head[1];
+      while (cx !== food[0] || cy !== food[1]) {
+        cx += dx; cy += dy;
+        const r = legal(b, p, [cx, cy]);
+        if (!r) { ok = false; break; }
+        b = r.body; p = r.pending;
+      }
+      if (ok && tailReachable(b)) nxt = [head[0] + dx, head[1] + dy];
+    }
+    if (!nxt && fill <= 0.6) {
       const path = astarPath(head, food, body, pending);
       if (path) { nxt = path[0]; bfsSteps++; }
     }
@@ -937,9 +1001,15 @@ function simulateSmartSnake() {
       }
       if (!cands.length) break; // head touching tail: reset point
       const fd = dist(head, food);
+      const man = (c) => Math.abs(c[0] - food[0]) + Math.abs(c[1] - food[1]);
+      const curDir = [head[0] - body[1][0], head[1] - body[1][1]];
+      const turnOf = (n) =>
+        (n[0] - head[0] === curDir[0] && n[1] - head[1] === curDir[1]) ? 0 : 1;
       cands.sort((A, B) =>
         ((A.d > fd ? 1 : 0) - (B.d > fd ? 1 : 0)) ||
-        ((dist(A.n, food) + 0.3 * A.d) - (dist(B.n, food) + 0.3 * B.d)));
+        (man(A.n) - man(B.n)) ||
+        (turnOf(A.n) - turnOf(B.n)) ||
+        (dist(A.n, food) - dist(B.n, food)));
       nxt = cands[0].n;
     }
     if (dist(head, nxt) > 1) shortcuts++;
@@ -1235,6 +1305,65 @@ function streakCard(theme) {
       `<circle cx="4" cy="-4" r="3.1" fill="${theme.card}"/><circle cx="4" cy="4" r="3.1" fill="${theme.card}"/>` +
       `<circle cx="5" cy="-4" r="1.5" fill="${theme.squares[6]}"/><circle cx="5" cy="4" r="1.5" fill="${theme.squares[6]}"/>` +
       `</g></g>`;
+
+    // Live score board (Vi, 2026-12-20): pill on the legend line,
+    // right-aligned to the grid edge (x 748..892, same baseline as
+    // the legend text). CSS ONLY like the snake: one stacked value
+    // per score state (0, 10, ... +10 per dot eaten), each with an
+    // opacity window that opens exactly at that dot's eat time and
+    // closes at the next, flashing red on the update. Final score
+    // holds through the tail-touch pause and resets to 0 at 98.54%,
+    // the same hidden moment the snake jumps back for the restart.
+    const scoreY = y0 + 7 * pitch + 26; // = legendY below
+    let scoreCss = "";
+    let scoreValues = "";
+    for (let i = 0; i <= sim.dots; i++) {
+      const start = i === 0 ? 0 : eatTimes[i - 1];
+      const end = i < sim.dots ? eatTimes[i] : null;
+      const stops = [];
+      if (i === 0) {
+        stops.push([0, "opacity:1"]);
+        stops.push([pctN(end) - EPS, "opacity:1"]);
+        stops.push([pctN(end), "opacity:0"]);
+        stops.push([98.5, "opacity:0"]);
+        stops.push([98.54, "opacity:1"]);
+        stops.push([100, "opacity:1"]);
+      } else if (end !== null) {
+        stops.push([0, "opacity:0"]);
+        stops.push([pctN(start) - EPS, "opacity:0"]);
+        stops.push([pctN(start), "opacity:1;fill:#DC2626"]);
+        // Flash back to normal colour; late-game eats are <0.45s
+        // apart, so scale the flash to the eat interval.
+        stops.push([pctN(start + Math.min(0.45, (end - start) * 0.4)), `opacity:1;fill:${theme.text}`]);
+        stops.push([pctN(end) - EPS, "opacity:1"]);
+        stops.push([pctN(end), "opacity:0"]);
+        stops.push([100, "opacity:0"]);
+      } else {
+        stops.push([0, "opacity:0"]);
+        stops.push([pctN(start) - EPS, "opacity:0"]);
+        stops.push([pctN(start), "opacity:1;fill:#DC2626"]);
+        stops.push([pctN(start + 0.45), `opacity:1;fill:${theme.text}`]);
+        stops.push([98.5, "opacity:1"]);
+        stops.push([98.54, "opacity:0"]);
+        stops.push([100, "opacity:0"]);
+      }
+      scoreCss += `@keyframes score${i}{${stops.map(([p, d]) => `${p}%{${d}}`).join("")}}` +
+        `.score${i}{animation:score${i} ${DUR}s linear infinite}`;
+      scoreValues += text(880, scoreY + 13, String(i * 10), {
+        size: 18, fill: theme.text, weight: 700, anchor: "end",
+        cls: `scoreVal score${i}`,
+      }).replace("<text ", `<text opacity="${i === 0 ? 1 : 0}" `);
+    }
+    // Reduced motion: global rule forces opacity:1 on everything,
+    // which would stack all score values; keep only the start value.
+    scoreCss += `@media (prefers-reduced-motion:reduce){.scoreVal{opacity:0!important}.score0{opacity:1!important}}`;
+    inner += `<style>${scoreCss}</style>`;
+    inner += `<g class="f4">` +
+      `<rect x="748" y="${scoreY - 9}" width="144" height="30" rx="15" ` +
+      `fill="${theme.tile}" stroke="${theme.border}" stroke-width="1.5"/>` +
+      `<circle cx="767" cy="${scoreY + 6}" r="5" fill="#DC2626" stroke="#FFFFFF" stroke-width="1.5"/>` +
+      text(779, scoreY + 12, "SCORE", { size: 15, fill: theme.secondary, weight: 700, spacing: 2 }) +
+      scoreValues + `</g>`;
   }
   // Legend.
   const legendY = y0 + 7 * pitch + 26;
@@ -1244,10 +1373,12 @@ function streakCard(theme) {
   }
   inner += text(x0 + 52 + 5 * (cell + 4) + 8, legendY + 13, "More", { size: 16, fill: theme.secondary, cls: "f2" });
   if (longest.length > 0) {
-    inner += text(x0 + 240, legendY + 13, "■ longest streak", { size: 16, fill: theme.secondary, cls: "f4" });
+    inner += text(x0 + 212, legendY + 13, "■ longest streak", { size: 16, fill: theme.secondary, cls: "f4" });
   }
-  inner += `<circle class="f4" cx="${x0 + 478}" cy="${legendY + 7}" r="6" fill="#DC2626" stroke="#FFFFFF" stroke-width="1.5"/>`;
-  inner += text(x0 + 492, legendY + 13, "snake fills squares, restarts", { size: 16, fill: theme.secondary, cls: "f4" });
+  inner += `<circle class="f4" cx="${x0 + 390}" cy="${legendY + 7}" r="6" fill="#DC2626" stroke="#FFFFFF" stroke-width="1.5"/>`;
+  inner += text(x0 + 404, legendY + 13, "snake fills squares, restarts", { size: 16, fill: theme.secondary, cls: "f4" });
+  // Live SCORE pill sits right of this legend text (drawn in the
+  // snake block above, x 748..892, same baseline).
   // Side numbers.
   const sx = 940;
   inner += `<line x1="908" y1="92" x2="908" y2="${H - 44}" stroke="${theme.border}" stroke-width="2"/>`;
