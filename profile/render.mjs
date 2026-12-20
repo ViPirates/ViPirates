@@ -490,7 +490,7 @@ function stackCard(theme, themeName = "light") {
       const ly = ty + 78 - (label.length - 1) * 9;
       label.forEach((line, li) => {
         inner += text(x + tileW / 2, ly + li * 18, line,
-          { size: 15, fill: theme.secondary, anchor: "middle" });
+          { size: line.length > 11 ? 12.5 : 15, fill: theme.secondary, anchor: "middle" });
       });
       inner += `</g>`;
     });
