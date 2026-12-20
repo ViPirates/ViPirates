@@ -24,11 +24,11 @@ const sample = !hasRealData;
 
 const THEMES = {
   light: {
-    card: "#FFFFFF", text: "#0A0A0A", secondary: "#5B6470", border: "#E1E4E8",
+    card: "#FFFFFF", tile: "#F3F4F6", text: "#0A0A0A", secondary: "#5B6470", border: "#E1E4E8",
     squares: ["#EBEDF0", "#D1D5DB", "#9AA3AF", "#6B7280", "#454B54", "#1F2328", "#000000"],
   },
   dark: {
-    card: "#0A0A0A", text: "#FFFFFF", secondary: "#9AA3AF", border: "#26262B",
+    card: "#0A0A0A", tile: "#17171B", text: "#FFFFFF", secondary: "#9AA3AF", border: "#26262B",
     squares: ["#161B22", "#2A2F36", "#454B54", "#6B7280", "#9AA3AF", "#D1D5DB", "#FFFFFF"],
   },
 };
@@ -344,11 +344,21 @@ function aboutCard(theme) {
   let inner = cardTitle(theme, "ABOUT", W);
   inner += text(44, 104, "$ git log --graph --oneline", { size: 23, fill: theme.secondary, cls: "f1" });
   if (laidOut.length) {
-    inner += `<line class="draw" x1="${xLine}" y1="${laidOut[0].y - 8}" x2="${xLine}" y2="${laidOut[laidOut.length - 1].y - 8}" stroke="${theme.squares[3]}" stroke-width="3" stroke-linecap="round"/>`;
+    // Branch path built from contribution squares, like the reference.
+    const topY = laidOut[0].y - 8, botY = laidOut[laidOut.length - 1].y - 8;
+    const shades = [2, 3, 4, 3];
+    let si = 0;
+    for (let py = topY; py <= botY; py += 17) {
+      inner += square(xLine - 5, py - 5, 10, theme.squares[shades[si % shades.length]],
+        bucket(si, 24), 3);
+      si++;
+    }
   }
   laidOut.forEach(({ row, i, msgX, lines, y: entryY }) => {
     const b = 2 + i * 3;
-    inner += `<circle class="b${b}" cx="${xLine}" cy="${entryY - 8}" r="9" fill="${theme.card}" stroke="${theme.squares[6]}" stroke-width="4"/>`;
+    inner += i === 0
+      ? `<rect class="b${b}" x="${xLine - 11}" y="${entryY - 19}" width="22" height="22" rx="5" fill="${theme.card}" stroke="${theme.squares[6]}" stroke-width="4"/>`
+      : `<rect class="b${b}" x="${xLine - 11}" y="${entryY - 19}" width="22" height="22" rx="5" fill="${theme.squares[6]}"/>`;
     inner += text(118, entryY, hash7(row.message), { size: 24, fill: theme.secondary, cls: `f${b}` });
     if (i === 0) {
       inner += text(236, entryY, "(HEAD -> main)", { size: 24, fill: theme.text, weight: 700, cls: `f${b}` });
@@ -438,61 +448,51 @@ function hasLogo(name) {
 function stackCard(theme, themeName = "light") {
   const W = 1280;
   const categories = skillCategories();
-  const labelX = 44, labelW = 252;
-  const chipsX = labelX + labelW + 28;
-  const chipsW = W - chipsX - 44;
-  const chipH = 46, chipGap = 10, linePitch = chipH + chipGap;
-  const fontSize = 21, charW = fontSize * 0.62;
-  const chipWidth = (item) =>
-    Math.ceil(item.length * charW) + 36 + 36;
+  const labelX = 44, labelW = 232;
+  const tilesX = labelX + labelW + 24;
+  const tileW = 118, tileH = 106, tileGap = 12;
+  const cols = Math.floor((W - tilesX - 44 + tileGap) / (tileW + tileGap));
 
-  // Lay out every category first so the card height fits all chips.
   let y = 96;
   const laidOut = categories.map((cat, ci) => {
-    const lines = [];
-    let line = [], lineW = 0;
-    for (const item of cat.items ?? []) {
-      const w = chipWidth(item);
-      if (line.length && lineW + chipGap + w > chipsW) {
-        lines.push(line); line = []; lineW = 0;
-      }
-      line.push({ item, w, x: chipsX + lineW + (line.length ? chipGap : 0) });
-      lineW += (line.length > 1 ? chipGap : 0) + w;
-    }
-    if (line.length) lines.push(line);
-    const blockH = Math.max(1, lines.length) * linePitch - chipGap;
-    const block = { cat, ci, lines, y, blockH };
-    y += blockH + 30;
+    const rows = Math.max(1, Math.ceil((cat.items ?? []).length / cols));
+    const blockH = rows * (tileH + tileGap) - tileGap;
+    const block = { cat, ci, rows, y, blockH };
+    y += blockH + 34;
     return block;
   });
-  const H = y - 30 + 44;
+  const H = y - 34 + 44;
 
   let inner = cardTitle(theme, "SKILLS", W);
-  const totalChips = categories.reduce((a, c) => a + (c.items?.length ?? 0), 0);
-  let chipOrder = 0;
-  laidOut.forEach(({ cat, ci, lines, y: blockY, blockH }, bi) => {
+  const totalTiles = categories.reduce((a, c) => a + (c.items?.length ?? 0), 0);
+  let tileOrder = 0;
+  laidOut.forEach(({ cat, ci, y: blockY, blockH }, bi) => {
     if (bi > 0) {
-      inner += `<line x1="${labelX}" y1="${blockY - 16}" x2="${W - 44}" y2="${blockY - 16}" stroke="${theme.border}" stroke-width="1.5"/>`;
+      inner += `<line x1="${labelX}" y1="${blockY - 18}" x2="${W - 44}" y2="${blockY - 18}" stroke="${theme.border}" stroke-width="1.5"/>`;
     }
-    // Category label, wrapped to the label column, vertically centred on block.
-    const labelLines = wrapText(cat.category.toUpperCase(), 15);
+    const labelLines = wrapText(cat.category.toUpperCase(), 14);
     const labelStartY = blockY + blockH / 2 - ((labelLines.length - 1) * 30) / 2 + 8;
     labelLines.forEach((line, li) => {
       inner += text(labelX, labelStartY + li * 30, line,
         { size: 20, fill: theme.secondary, weight: 700, spacing: 2, cls: `f${bucket(ci, categories.length)}` });
     });
-    lines.forEach((line, li) => {
-      const cy = blockY + li * linePitch;
-      line.forEach(({ item, w, x }) => {
-        const b = bucket(chipOrder++, totalChips);
-        inner += `<g class="f${b}">` +
-          `<rect x="${x}" y="${cy}" width="${w}" height="${chipH}" rx="${chipH / 2}" fill="${theme.card}" stroke="${theme.border}" stroke-width="2"/>`;
-        let tx = x + 18;
-        inner += iconSvg(item, tx, cy + (chipH - 24) / 2, 24, theme.text, themeName);
-        tx += 36;
-        inner += text(tx, cy + chipH / 2 + 8, item, { size: fontSize, fill: theme.text });
-        inner += `</g>`;
+    (cat.items ?? []).forEach((item, ii) => {
+      const col = ii % cols, row = Math.floor(ii / cols);
+      const x = tilesX + col * (tileW + tileGap);
+      const ty = blockY + row * (tileH + tileGap);
+      const b = bucket(tileOrder++, totalTiles);
+      // Full square block like the reference: flat offset fill, big logo
+      // centred in the upper part, label under it, flipping in one by one.
+      inner += `<g class="flip" style="animation-delay:${(b * 0.12).toFixed(2)}s">` +
+        `<rect x="${x}" y="${ty}" width="${tileW}" height="${tileH}" rx="14" fill="${theme.tile}"/>` +
+        iconSvg(item, x + (tileW - 42) / 2, ty + 14, 42, theme.text, themeName);
+      const label = wrapText(item, 11).slice(0, 2);
+      const ly = ty + 78 - (label.length - 1) * 9;
+      label.forEach((line, li) => {
+        inner += text(x + tileW / 2, ly + li * 18, line,
+          { size: 15, fill: theme.secondary, anchor: "middle" });
       });
+      inner += `</g>`;
     });
   });
   return frame(theme, W, H, inner, "Skills");
