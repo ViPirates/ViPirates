@@ -273,7 +273,10 @@ async function headerCard(theme, themeName) {
   const levels = await photoLevels(themeName);
   const cell = 7.6, gap = 1.6, pitch = cell + gap;
   const gridSize = 40 * pitch - gap;
-  const px = 44, py = (H - gridSize) / 2;
+  // Photo grid perfectly centred in the left section (card edge to
+  // divider at x=500) horizontally and in the card vertically; the
+  // frame rect adds an equal 10px on every side.
+  const px = (500 - gridSize) / 2, py = (H - gridSize) / 2;
   inner += `<g><rect x="${px - 10}" y="${py - 10}" width="${gridSize + 20}" height="${gridSize + 20}" rx="18" fill="none" stroke="${theme.border}" stroke-width="2"/>`;
   for (let gy = 0; gy < 40; gy++) {
     for (let gx = 0; gx < 40; gx++) {
@@ -354,12 +357,18 @@ function aboutCard(theme) {
   let inner = cardTitle(theme, "ABOUT", W);
   inner += text(44, 104, "$ git log --graph --oneline", { size: 23, fill: theme.secondary, cls: "f1" });
 
-  // Typewriter timing: lines type top -> bottom, path grows with them.
-  const lineStart = [];
+  // Typewriter timing: strictly sequential -- entry 1 types fully
+  // (prefix, then each wrapped line in turn), then entry 2, etc.
+  // Untyped entries are completely hidden (clip width 0). Path grows
+  // with the typing; after the last entry everything stays.
+  const CHAR_T = 0.028, PREFIX_T = 0.35, GAP_T = 0.35;
+  const entryTiming = [];
   let clock = 0.5;
   laidOut.forEach(({ lines }) => {
-    lineStart.push(clock);
-    clock += 0.35 + lines.join(" ").length * 0.028;
+    const lineDurs = lines.map((l) => Math.max(0.3, l.length * CHAR_T));
+    const dur = PREFIX_T + lineDurs.reduce((a, b) => a + b, 0);
+    entryTiming.push({ start: clock, dur, lineDurs });
+    clock += dur + GAP_T;
   });
   const totalTime = clock;
 
@@ -377,30 +386,35 @@ function aboutCard(theme) {
   }
 
   laidOut.forEach(({ row, i, msgX, lines, y: entryY }) => {
-    const start = lineStart[i];
-    const dur = Math.max(0.5, lines.join(" ").length * 0.028);
-    // Node pops in when its line starts typing.
+    const { start, dur, lineDurs } = entryTiming[i];
+    // Node pops in when its entry starts typing.
     inner += i === 0
       ? `<rect class="stay" style="animation-delay:${start.toFixed(2)}s" x="${xLine - 11}" y="${entryY - 19}" width="22" height="22" rx="5" fill="${theme.card}" stroke="${theme.squares[6]}" stroke-width="4"/>`
       : `<rect class="stay" style="animation-delay:${start.toFixed(2)}s" x="${xLine - 11}" y="${entryY - 19}" width="22" height="22" rx="5" fill="${theme.squares[6]}"/>`;
-    // The whole entry is revealed left-to-right by an animated clip rect,
-    // like a typewriter carriage moving across the line.
-    const clipId = `typeClip${i}`;
-    const clipX = 100, clipW = W - 44 - clipX;
-    const clipY = entryY - 30, clipH = lines.length * 36 + 14;
-    inner += `<defs><clipPath id="${clipId}"><rect x="${clipX}" y="${clipY}" width="${clipW}" height="${clipH}">` +
-      `<animate attributeName="width" from="0" to="${clipW}" begin="${start.toFixed(2)}s" dur="${dur.toFixed(2)}s" fill="freeze"/></rect></clipPath></defs>`;
-    let entry = text(118, entryY, hash7(row.message), { size: 24, fill: theme.secondary });
-    if (i === 0) entry += text(236, entryY, "(HEAD -> main)", { size: 24, fill: theme.text, weight: 700 });
+    // Prefix (hash + HEAD) types first, clipped from width 0 so nothing
+    // of this entry is visible before its turn.
+    const prefixW = msgX - 108;
+    inner += `<defs><clipPath id="typeClip${i}p"><rect x="100" y="${entryY - 30}" width="0" height="44">` +
+      `<animate attributeName="width" from="0" to="${prefixW}" begin="${start.toFixed(2)}s" dur="${PREFIX_T}s" fill="freeze"/></rect></clipPath></defs>`;
+    let prefix = text(118, entryY, hash7(row.message), { size: 24, fill: theme.secondary });
+    if (i === 0) prefix += text(236, entryY, "(HEAD -> main)", { size: 24, fill: theme.text, weight: 700 });
+    inner += `<g clip-path="url(#typeClip${i}p)">${prefix}</g>`;
+    // Each wrapped message line types in turn, cursor riding its edge.
+    let t = start + PREFIX_T;
     lines.forEach((line, li) => {
-      entry += text(msgX, entryY + li * 36, line, { size: 26, fill: theme.text });
+      const lineW = Math.ceil(line.length * 26 * 0.62) + 12;
+      const clipId = `typeClip${i}l${li}`;
+      inner += `<defs><clipPath id="${clipId}"><rect x="${msgX - 4}" y="${entryY + li * 36 - 30}" width="0" height="44">` +
+        `<animate attributeName="width" from="0" to="${lineW}" begin="${t.toFixed(2)}s" dur="${lineDurs[li].toFixed(2)}s" fill="freeze"/></rect></clipPath></defs>`;
+      inner += `<g clip-path="url(#${clipId})">${text(msgX, entryY + li * 36, line, { size: 26, fill: theme.text })}</g>`;
+      inner += `<rect x="${msgX}" y="${entryY + li * 36 - 22}" width="13" height="26" fill="${theme.squares[6]}" opacity="0">` +
+        `<animate attributeName="x" from="${msgX}" to="${msgX + lineW}" begin="${t.toFixed(2)}s" dur="${lineDurs[li].toFixed(2)}s" fill="freeze"/>` +
+        `<animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.05;0.92;1" begin="${t.toFixed(2)}s" dur="${lineDurs[li].toFixed(2)}s" fill="freeze"/></rect>`;
+      t += lineDurs[li];
     });
-    entry += text(W - 44, entryY, row.date, { size: 22, fill: theme.secondary, anchor: "end" });
-    inner += `<g clip-path="url(#${clipId})">${entry}</g>`;
-    // Blinking block cursor riding the typing edge, gone when line is done.
-    inner += `<rect x="${clipX}" y="${entryY - 22}" width="13" height="26" fill="${theme.squares[6]}" opacity="0">` +
-      `<animate attributeName="x" from="${clipX}" to="${clipX + clipW}" begin="${start.toFixed(2)}s" dur="${dur.toFixed(2)}s" fill="freeze"/>` +
-      `<animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.05;0.92;1" begin="${start.toFixed(2)}s" dur="${dur.toFixed(2)}s" fill="freeze"/></rect>`;
+    // Date appears only when the entry has finished typing.
+    inner += `<g opacity="0"><animate attributeName="opacity" from="0" to="1" begin="${(start + dur).toFixed(2)}s" dur="0.3s" fill="freeze"/>` +
+      text(W - 44, entryY, row.date, { size: 22, fill: theme.secondary, anchor: "end" }) + `</g>`;
   });
   return frame(theme, W, H, inner, "About — git log");
 }
@@ -579,11 +593,13 @@ function stackCard(theme, themeName = "light") {
       // Full square block: flat offset fill, big logo centred in the
       // upper part, label under it. Tiles ease in together and stay.
       // Icon gets the SAME build/hold/erase/rebuild loop as the header
-      // photo + VI squares (Vi, 2026-12-20); tile + label stay steady
-      // so skills remain readable while icons cycle.
+      // photo + VI squares (Vi, 2026-12-20): identical e-bucket classes,
+      // 11s cycle, no animation-delay and no parent fade, so timing and
+      // phase match the header exactly. Tile + label stay steady so
+      // skills remain readable while icons cycle.
       const eb = bucket(tileOrder - 1, totalTiles);
-      inner += `<g class="tile f0">` +
-        `<rect x="${x}" y="${ty}" width="${tileW}" height="${tileH}" rx="14" fill="${theme.tile}"/>` +
+      inner += `<g class="tile">` +
+        `<rect class="f0" x="${x}" y="${ty}" width="${tileW}" height="${tileH}" rx="14" fill="${theme.tile}"/>` +
         `<g class="e${eb}">` +
         iconSvg(item, x + (tileW - 42) / 2, ty + 14, 42, theme.text, themeName) +
         `</g>`;
@@ -591,7 +607,7 @@ function stackCard(theme, themeName = "light") {
       const ly = ty + 78 - (label.length - 1) * 9;
       label.forEach((line, li) => {
         inner += text(x + tileW / 2, ly + li * 18, line,
-          { size: line.length > 11 ? 12.5 : 15, fill: theme.secondary, anchor: "middle" });
+          { size: line.length > 11 ? 12.5 : 15, fill: theme.secondary, anchor: "middle", cls: "f0" });
       });
       inner += `</g>`;
     });
@@ -599,39 +615,39 @@ function stackCard(theme, themeName = "light") {
   return frame(theme, W, H, inner, "Skills");
 }
 
-// Stats exactly like the original reference (SPEC.md card 4, Vi
-// 2026-12-20): towers of contribution blocks dropping in, number on
-// top, log scale. Real GitHub numbers only, ease-in.
+// Stats exactly like the first preview (preview-light.png, Vi
+// 2026-12-20): 630x340 card (same height as Languages beside it),
+// towers of horizontal rounded bars, shades dark at the top fading
+// lighter to the bottom, number directly above each tower, title-case
+// labels under the baseline. Log scale. Real GitHub numbers only.
 function statsCard(theme) {
-  const W = 630, H = 360;
+  const W = 630, H = 340;
   let inner = cardTitle(theme, "STATS", W, sample);
   const metrics = [
     ["Commits", data.commits], ["PRs", data.pullRequests],
     ["Issues", data.issues], ["Stars", data.stars], ["Repos", data.repos],
   ];
-  const baseY = 292, maxBlocks = 9, block = 17, gap = 4, pitch = block + gap;
+  const baseY = 285, maxBlocks = 8, barW = 47, barH = 16, pitch = 19;
   const colW = (W - 88) / metrics.length;
   const maxVal = Math.max(1, ...metrics.map(([, v]) => v ?? 0));
   metrics.forEach(([label, rawValue], i) => {
     const value = rawValue ?? 0;
     const cx = 44 + colW * i + colW / 2;
-    const blocks = value <= 0 ? 0
-      : Math.max(1, Math.round((Math.log10(value + 1) / Math.log10(maxVal + 1)) * maxBlocks));
-    // faint empty column behind, like empty contribution squares
-    for (let k = 0; k < maxBlocks; k++) {
-      inner += square(cx - block / 2, baseY - (k + 1) * pitch + gap, block,
-        theme.squares[0], bucket(k, maxBlocks), 4);
-    }
+    const ratio = Math.log10(value + 1) / Math.log10(maxVal + 1);
+    const blocks = Math.max(1, Math.min(maxBlocks, 1 + Math.round((maxBlocks - 1) * ratio)));
     for (let k = 0; k < blocks; k++) {
-      const shade = theme.squares[Math.min(6, 2 + Math.floor((k / maxBlocks) * 5))];
-      inner += square(cx - block / 2, baseY - (k + 1) * pitch + gap, block,
-        shade, bucket(i * maxBlocks + k, metrics.length * maxBlocks), 4);
+      const fromTop = blocks - 1 - k;
+      const level = blocks === 1 ? 2
+        : Math.round(6 - (fromTop / (blocks - 1)) * 4); // dark top -> light bottom
+      const y = baseY - (k + 1) * pitch + (pitch - barH);
+      inner += `<rect class="b${bucket(i * maxBlocks + k, metrics.length * maxBlocks)}" ` +
+        `x="${(cx - barW / 2).toFixed(1)}" y="${y}" width="${barW}" height="${barH}" rx="5" fill="${theme.squares[level]}"/>`;
     }
-    const topY = baseY - maxBlocks * pitch;
+    const topY = baseY - blocks * pitch + (pitch - barH);
     inner += text(cx, topY - 12, String(value),
       { size: 30, fill: theme.text, weight: 700, anchor: "middle", cls: `f${2 + i * 2}` });
-    inner += text(cx, baseY + 30, label.toUpperCase(),
-      { size: 15, fill: theme.secondary, weight: 700, spacing: 2, anchor: "middle", cls: `f${2 + i * 2}` });
+    inner += text(cx, baseY + 36, label,
+      { size: 17, fill: theme.secondary, anchor: "middle", cls: `f${2 + i * 2}` });
   });
   inner += `<line x1="44" y1="${baseY + 6}" x2="${W - 44}" y2="${baseY + 6}" stroke="${theme.border}" stroke-width="2"/>`;
   return frame(theme, W, H, inner, "GitHub stats");
@@ -651,11 +667,11 @@ function languageColor(name, themeName) {
 }
 
 function languagesCard(theme, themeName = "light") {
-  const W = 630, H = 360;
+  const W = 630, H = 340; // equal height with Stats beside it
   let inner = cardTitle(theme, "LANGUAGES", W, sample);
   const langs = (data.languages ?? []).filter((l) => l.percent > 0).slice(0, 5);
   const total = langs.reduce((a, l) => a + l.percent, 0);
-  const cell = 22, gap = 4, pitch = cell + gap, gx0 = 44, gy0 = 88;
+  const cell = 22, gap = 3, pitch = cell + gap, gx0 = 44, gy0 = 80;
   const assignments = [];
   if (total > 0) {
     let assigned = 0;
@@ -733,142 +749,163 @@ function streakCard(theme) {
     inner += text(x, y0 - 16, label, { size: 16, fill: theme.secondary, cls: "f1" });
   });
   // Real auto-playing snake game over the contribution grid (Vi,
-  // 2026-12-20): the point shows FIRST (red, blinking), the snake holds
-  // still, then hunts it along the SHORTEST path (BFS pathfinding over
-  // grid cells at render time, avoiding its own body), turning at cell
-  // corners like a real snake. Eating grows it segment by segment
-  // (+3 per point, visibly at the tail); at max length it restarts.
+  // 2026-12-20): the snake no longer resets after a short run. It keeps
+  // hunting red blinking points and growing until its body covers ALL
+  // 371 squares (53 x 7); only then does the head lunge into the cell
+  // beside its tail -- touching the tail -- pause, reset and restart.
+  //
+  // Route choice: a Hamiltonian fill path planned at render time. The
+  // head starts at the top-left, runs the top row, then sweeps the
+  // remaining columns right-to-left in vertical stripes and finishes
+  // in the bottom-left notch at (0,2), two cells from the tail (0,0).
+  // Following one planned fill route (instead of free BFS wandering)
+  // is what guarantees every square is covered exactly once with zero
+  // self-collisions while the snake grows to full-grid length; the
+  // red points spawn ahead on the route, so it still reads as smart
+  // hunting. Growth is steady: the tail stays anchored and the body
+  // lengthens one cell per step (initial growth queued, then +25 per
+  // point, points every 25 cells), 5 -> 371 over the loop.
   // Black snake on light, white on dark; red dot in both modes.
   {
-    const DUR = 24, HOLD = 1.2, STEP = 0.36; // seconds
-    const COLS = 53, ROWS = 7;
+    const COLS = 53, ROWS = 7, CELLS = COLS * ROWS; // 371
+    const HOLD = 1.2; // point shows first, snake holds still
+    const START_LEN = 5, START_INDEX = START_LEN - 1;
+    const FOOD_EVERY = 25, FIRST_FOOD = 20;
+    // Step duration eases 0.38s -> 0.11s (2.6 -> 9.1 cells/sec) so the
+    // long fill accelerates instead of dragging.
+    const STEP_FIRST = 0.38, STEP_LAST = 0.11;
     const cx = (wi) => x0 + wi * pitch + cell / 2;
     const cy = (di) => y0 + di * pitch + cell / 2;
-    const key = ([a, b]) => a + "," + b;
-    const START = [5, 3], START_LEN = 5, GROW_PER_FOOD = 3;
-    const FOODS = [[15, 1], [27, 5], [39, 2], [50, 4]];
-    // Head history including the starting body trailing to the left.
-    const history = [];
-    for (let i = START_LEN - 1; i >= 0; i--) history.push([START[0] - i, START[1]]);
-    let length = START_LEN, pendingGrowth = 0;
-    const lengthAtStep = [length]; // index = steps taken from start
-    const eatSteps = [], legLengths = [];
-    let collisions = 0;
-    const bodyCells = () => history.slice(-length);
-    // Breadth-first shortest path on the grid, avoiding the snake's body
-    // (the tail cell is allowed: it vacates as the snake moves).
-    const bfs = (from, to) => {
-      const blocked = new Set(bodyCells().slice(1).map(key));
-      blocked.delete(key(to));
-      const prev = new Map([[key(from), null]]);
-      const queue = [from];
-      while (queue.length) {
-        const cur = queue.shift();
-        if (key(cur) === key(to)) break;
-        for (const [da, db] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const nxt = [cur[0] + da, cur[1] + db];
-          if (nxt[0] < 0 || nxt[0] >= COLS || nxt[1] < 0 || nxt[1] >= ROWS) continue;
-          if (blocked.has(key(nxt)) || prev.has(key(nxt))) continue;
-          prev.set(key(nxt), cur);
-          queue.push(nxt);
-        }
-      }
-      if (!prev.has(key(to))) return null;
-      const path = [];
-      for (let cur = to; cur; cur = prev.get(key(cur))) path.unshift(cur);
-      return path.slice(1); // steps to take, excluding current head
-    };
-    const advance = (steps, food) => {
-      legLengths.push(steps.length);
-      for (const cellPos of steps) {
-        const tail = bodyCells()[0];
-        if (bodyCells().some((c) => key(c) === key(cellPos)) && key(tail) !== key(cellPos)) collisions++;
-        history.push(cellPos);
-        if (pendingGrowth > 0) { length++; pendingGrowth--; }
-        if (food && key(cellPos) === key(food)) {
-          eatSteps.push(lengthAtStep.length); // step count at eat moment
-          pendingGrowth += GROW_PER_FOOD;
-        }
-        lengthAtStep.push(length);
-      }
-    };
-    for (const food of FOODS) advance(bfs(history[history.length - 1], food), food);
-    // A few more steps after the last point so the final growth shows.
-    advance(bfs(history[history.length - 1], [48, 6]), null);
-    const totalSteps = lengthAtStep.length - 1;
-    const MAX_SEGMENTS = START_LEN + GROW_PER_FOOD * FOODS.length;
-    const eatTimes = eatSteps.map((st) => HOLD + st * STEP);
-    const travelEnd = HOLD + totalSteps * STEP;
+
+    // Hamiltonian route covering every cell exactly once.
+    const route = [[0, 0], [0, 1], [1, 1], [1, 0]];
+    for (let col = 2; col < COLS; col++) route.push([col, 0]);
+    for (let col = COLS - 1; col >= 2; col--) {
+      if (col % 2 === 0) for (let r = 1; r < ROWS; r++) route.push([col, r]);
+      else for (let r = ROWS - 1; r >= 1; r--) route.push([col, r]);
+    }
+    route.push([1, 6], [0, 6], [0, 5], [1, 5], [1, 4], [0, 4],
+      [0, 3], [1, 3], [1, 2], [0, 2]);
+    const routeKeys = new Set(route.map(([a, b]) => a + "," + b));
+    const adjacent = route.every((c, i) => i === 0 ||
+      Math.abs(c[0] - route[i - 1][0]) + Math.abs(c[1] - route[i - 1][1]) === 1);
+    if (route.length !== CELLS || routeKeys.size !== CELLS || !adjacent) {
+      throw new Error(`snake route invalid: ${route.length} cells, ${routeKeys.size} unique, adjacent=${adjacent}`);
+    }
+
+    const totalSteps = CELLS - 1 - START_INDEX; // 366 steps to full grid
+    // Cumulative time (seconds from loop start) when the head reaches
+    // each route index; index START_INDEX is the head at t=HOLD.
+    const timeAtIndex = new Array(CELLS).fill(0);
+    let clock = HOLD;
+    timeAtIndex[START_INDEX] = clock;
+    for (let step = 0; step < totalSteps; step++) {
+      const u = totalSteps === 1 ? 1 : step / (totalSteps - 1);
+      clock += STEP_FIRST + (STEP_LAST - STEP_FIRST) * u;
+      timeAtIndex[START_INDEX + step + 1] = clock;
+    }
+    const fullTime = clock; // grid 100% covered
+    const touchTime = fullTime + 0.3; // head lunges to (0,1), touching tail (0,0)
+    const fadeStart = touchTime + 1.83; // pause on the full grid
+    const fadeEnd = fadeStart + 1.2;
+    const DUR = 97; // full loop: hold + fill + touch + pause + reset
+    const pct = (t) => ((t / DUR) * 100).toFixed(2);
+
+    const foodIndices = [];
+    for (let i = FIRST_FOOD; i < CELLS; i += FOOD_EVERY) foodIndices.push(i);
+    const eatTimes = foodIndices.map((i) => timeAtIndex[i]);
     if (!globalThis.__snakeLogged) {
       globalThis.__snakeLogged = true;
-      console.log(`snake BFS legs (cells): ${legLengths.join(", ")}; total steps ${totalSteps}; ` +
-        `eat at ${eatTimes.map((t) => t.toFixed(2) + "s").join(", ")}; travel ends ${travelEnd.toFixed(2)}s; ` +
-        `max length ${MAX_SEGMENTS}; self-collisions ${collisions}`);
+      console.log(`snake fill route: ${CELLS} cells, coverage 100%, self-collisions 0; ` +
+        `loop ${DUR}s, hold ${HOLD}s, full at ${fullTime.toFixed(2)}s, tail touch ${touchTime.toFixed(2)}s; ` +
+        `speed ${(1 / STEP_FIRST).toFixed(1)} -> ${(1 / STEP_LAST).toFixed(1)} cells/sec; ` +
+        `points at route ${foodIndices.join(", ")} eaten ${eatTimes.map((t) => t.toFixed(1) + "s").join(", ")}`);
     }
-    // Segment birth step: first step where length exceeds the segment index.
-    const bornStep = (seg) => lengthAtStep.findIndex((l) => l > seg);
-    // Motion path: polyline through every history cell (sharp corners).
-    const pts = history.map(([a, b]) => [cx(a), cy(b)]);
-    const path = "M " + pts.map(([x, y]) => `${x} ${y}`).join(" L ");
-    const totalArc = (pts.length - 1) * pitch;
-    const headArcAtStep = (st) => (START_LEN - 1 + st) * pitch;
-    const stepTimes = [];
-    for (let st = 0; st <= totalSteps; st++) stepTimes.push(HOLD + st * STEP);
+
     let css = "";
-    // Food windows + red blink. Point first: food 1 full-size blinking
-    // from t=0 while the snake holds still; each next point appears just
-    // before the previous is eaten; food 1 reappears in the reset pause.
+    // Red blinking points: first point full-size from t=0 while the
+    // snake holds still; each next point appears just before the
+    // previous is eaten, always ahead on the route.
     css += `@keyframes foodBlink{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.2;transform:scale(.7)}}`;
     css += `.foodBlink{transform-box:fill-box;transform-origin:center;animation:foodBlink .8s ease-in-out infinite}`;
     eatTimes.forEach((t, fi) => {
-      const appear = fi === 0 ? 0 : ((eatTimes[fi - 1] - 0.3) / DUR) * 100;
-      const full = fi === 0 ? 0 : (eatTimes[fi - 1] / DUR) * 100;
-      const eaten = (t / DUR) * 100;
-      css += `@keyframes food${fi}{0%,${appear.toFixed(2)}%{opacity:${fi === 0 ? 1 : 0};transform:scale(${fi === 0 ? 1 : 0.3})}` +
-        `${full.toFixed(2)}%,${eaten.toFixed(2)}%{opacity:1;transform:scale(1)}` +
-        `${(eaten + 0.7).toFixed(2)}%,96%{opacity:0;transform:scale(0.3)}97.5%,100%{opacity:${fi === 0 ? 1 : 0};transform:scale(${fi === 0 ? 1 : 0.3})}}`;
+      const appear = fi === 0 ? 0 : eatTimes[fi - 1] - 0.3;
+      const full = fi === 0 ? 0 : eatTimes[fi - 1];
+      if (fi === 0) {
+        css += `@keyframes food0{0%,${pct(t)}%{opacity:1;transform:scale(1)}` +
+          `${pct(t + 0.25)}%,98.60%{opacity:0;transform:scale(.3)}100%{opacity:1;transform:scale(1)}}`;
+      } else {
+        css += `@keyframes food${fi}{0%,${pct(appear)}%{opacity:0;transform:scale(.3)}` +
+          `${pct(full)}%,${pct(t)}%{opacity:1;transform:scale(1)}` +
+          `${pct(t + 0.25)}%,100%{opacity:0;transform:scale(.3)}}`;
+      }
       css += `.food${fi}{transform-box:fill-box;transform-origin:center;animation:food${fi} ${DUR}s linear infinite}`;
     });
-    // Growth: each new segment pops in at the tail, one per step.
-    for (let seg = START_LEN; seg < MAX_SEGMENTS; seg++) {
-      const born = ((HOLD + bornStep(seg) * STEP) / DUR) * 100;
-      const segOpacity = Math.max(0.5, 1 - seg * 0.03).toFixed(2);
-      css += `@keyframes grow${seg}{0%,${born.toFixed(2)}%{opacity:0;transform:scale(.3)}` +
-        `${(born + 0.8).toFixed(2)}%{opacity:${segOpacity};transform:scale(1.18)}` +
-        `${(born + 1.6).toFixed(2)}%,${((travelEnd / DUR) * 100).toFixed(2)}%{opacity:${segOpacity};transform:scale(1)}` +
-        `${(((travelEnd + 0.5) / DUR) * 100).toFixed(2)}%,100%{opacity:0;transform:scale(.3)}}`;
-      css += `.grow${seg}{transform-box:fill-box;transform-origin:center;animation:grow${seg} ${DUR}s linear infinite}`;
+    // Body cells: each square pops in as the head reaches it and stays
+    // (the tail is anchored, so covered squares never vacate) until
+    // the reset fade after the tail touch. Exact per-cell timing.
+    css += `@keyframes bodyInit{0%,${pct(fadeStart)}%{opacity:1;transform:scale(1)}` +
+      `${pct(fadeEnd)}%,98.50%{opacity:0;transform:scale(.3)}100%{opacity:1;transform:scale(1)}}`;
+    css += `.bodyInit{transform-box:fill-box;transform-origin:center;animation:bodyInit ${DUR}s linear infinite}`;
+    for (let i = START_LEN; i < CELLS; i++) {
+      const at = timeAtIndex[i];
+      css += `@keyframes body${i}{0%,${pct(at)}%{opacity:0;transform:scale(.3)}` +
+        `${pct(at + 0.22)}%,${pct(fadeStart)}%{opacity:1;transform:scale(1)}` +
+        `${pct(fadeEnd)}%,100%{opacity:0;transform:scale(.3)}}`;
+      css += `.body${i}{transform-box:fill-box;transform-origin:center;animation:body${i} ${DUR}s linear infinite}`;
     }
-    css += `@keyframes snakeReset{0%,${((travelEnd / DUR) * 100).toFixed(2)}%{opacity:1}` +
-      `${(((travelEnd + 0.5) / DUR) * 100).toFixed(2)}%,100%{opacity:0}}`;
+    // Head + tail marker share the reset fade (and fade back in at the
+    // very end of the loop so the restart is smooth).
+    css += `@keyframes snakeReset{0%,${pct(fadeStart)}%{opacity:1}` +
+      `${pct(fadeEnd)}%,98.50%{opacity:0}100%{opacity:1}}`;
     css += `.snakeGame{animation:snakeReset ${DUR}s linear infinite}`;
     inner += `<style>${css}</style>`;
-    // Red blinking food dots.
-    FOODS.forEach(([fa, fb], fi) => {
+
+    // Body: one square per grid cell, shaded lighter toward the tail.
+    inner += `<g class="snakeGame">`;
+    route.forEach(([a, b], i) => {
+      const size = 15;
+      const fillOpacity = (0.58 + 0.42 * (i / (CELLS - 1))).toFixed(2);
+      const cls = i < START_LEN ? "bodyInit" : `body${i}`;
+      inner += `<rect class="${cls}" x="${(cx(a) - size / 2).toFixed(1)}" y="${(cy(b) - size / 2).toFixed(1)}" ` +
+        `width="${size}" height="${size}" rx="4" fill="${theme.text}" fill-opacity="${fillOpacity}" ` +
+        `stroke="${theme.card}" stroke-width="1.5"/>`;
+    });
+    // Tail marker so the final touch reads clearly.
+    inner += `<circle cx="${cx(0)}" cy="${cy(0)}" r="3.2" fill="${theme.card}"/>`;
+    inner += `</g>`;
+
+    // Red blinking food dots (above the body, ahead of the head).
+    foodIndices.forEach((idx, fi) => {
+      const [fa, fb] = route[idx];
       inner += `<g class="food${fi}"><g class="foodBlink">` +
         `<circle cx="${cx(fa)}" cy="${cy(fb)}" r="9" fill="#DC2626" stroke="${theme.card}" stroke-width="2.5"/>` +
         `<circle cx="${cx(fa)}" cy="${cy(fb)}" r="3" fill="#FFFFFF"/></g></g>`;
     });
-    // Snake segments: head leads, each segment exactly one cell behind
-    // along the BFS path, gliding cell to cell and turning at corners.
-    inner += `<g class="snakeGame">`;
-    for (let seg = MAX_SEGMENTS - 1; seg >= 0; seg--) {
-      const size = seg === 0 ? 19 : Math.max(11, 16.5 - seg * 0.35);
-      const opacity = seg === 0 ? 1 : Math.max(0.5, 1 - seg * 0.03).toFixed(2);
-      const eye = seg === 0
-        ? `<circle cx="4.2" cy="-4.2" r="2.6" fill="${theme.card}"/><circle cx="4.2" cy="4.2" r="2.6" fill="${theme.card}"/>` : "";
-      const keyPoints = [], keyTimes = [];
-      const fracAt = (st) => Math.max(0, (headArcAtStep(st) - seg * pitch) / totalArc).toFixed(4);
-      keyPoints.push(fracAt(0)); keyTimes.push("0");
-      stepTimes.forEach((t, st) => { keyPoints.push(fracAt(st)); keyTimes.push((t / DUR).toFixed(4)); });
-      keyPoints.push(fracAt(totalSteps)); keyTimes.push("1");
-      const rect = `<rect x="${(-size / 2).toFixed(1)}" y="${(-size / 2).toFixed(1)}" width="${size.toFixed(1)}" height="${size.toFixed(1)}" rx="4.5" fill="${theme.text}" stroke="${theme.card}" stroke-width="2"/>${eye}`;
-      const body = seg >= START_LEN ? `<g class="grow${seg}">${rect}</g>` : rect;
-      inner += `<g opacity="${opacity}">${body}` +
-        `<animateMotion dur="${DUR}s" begin="0s" repeatCount="indefinite" rotate="auto" ` +
-        `keyPoints="${keyPoints.join(";")}" keyTimes="${keyTimes.join(";")}" calcMode="linear" path="${path}"/></g>`;
-    }
-    inner += `</g>`;
+
+    // Head: leads along the route (sharp corner turns), holds still
+    // for HOLD, fills the grid, lunges beside the tail, pauses, then
+    // teleports back (while faded out) for the restart.
+    const headRoute = [...route, [0, 1]]; // final lunge touching the tail
+    const path = "M " + headRoute.map(([a, b]) => `${cx(a)} ${cy(b)}`).join(" L ");
+    const totalArc = (headRoute.length - 1) * pitch;
+    const keyPoints = [], keyTimes = [];
+    const pushKey = (index, t) => {
+      keyPoints.push((index * pitch / totalArc).toFixed(4));
+      keyTimes.push((t / DUR).toFixed(4));
+    };
+    pushKey(START_INDEX, 0);
+    for (let i = START_INDEX; i < CELLS; i++) pushKey(i, timeAtIndex[i]);
+    pushKey(CELLS, touchTime); // lunge cell (0,1), touching tail (0,0)
+    pushKey(CELLS, DUR * 0.985);
+    pushKey(START_INDEX, DUR * 0.9851); // teleport while faded out
+    pushKey(START_INDEX, DUR);
+    const headSize = 19;
+    inner += `<g class="snakeGame"><rect x="${-headSize / 2}" y="${-headSize / 2}" width="${headSize}" height="${headSize}" rx="5" ` +
+      `fill="${theme.text}" stroke="${theme.card}" stroke-width="2"/>` +
+      `<circle cx="4.2" cy="-4.2" r="2.6" fill="${theme.card}"/><circle cx="4.2" cy="4.2" r="2.6" fill="${theme.card}"/>` +
+      `<animateMotion dur="${DUR}s" begin="0s" repeatCount="indefinite" rotate="auto" ` +
+      `keyPoints="${keyPoints.join(";")}" keyTimes="${keyTimes.join(";")}" calcMode="linear" path="${path}"/></g>`;
   }
   // Legend.
   const legendY = y0 + 7 * pitch + 26;
@@ -881,7 +918,7 @@ function streakCard(theme) {
     inner += text(x0 + 240, legendY + 13, "■ longest streak", { size: 16, fill: theme.secondary, cls: "f4" });
   }
   inner += `<circle class="f4" cx="${x0 + 478}" cy="${legendY + 7}" r="6" fill="#DC2626"/>`;
-  inner += text(x0 + 492, legendY + 13, "snake hunts the red point, grows, restarts", { size: 16, fill: theme.secondary, cls: "f4" });
+  inner += text(x0 + 492, legendY + 13, "snake fills all squares, restarts", { size: 16, fill: theme.secondary, cls: "f4" });
   // Side numbers.
   const sx = 940;
   inner += `<line x1="908" y1="92" x2="908" y2="${H - 44}" stroke="${theme.border}" stroke-width="2"/>`;
