@@ -4,12 +4,13 @@
 // Real numbers come only from profile/data/github.json (written by fetch.mjs);
 // without it, stats/languages/streak use sample data labelled "Sample data".
 import { readFile, writeFile, mkdir, readdir, unlink } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import subsetFont from "subset-font";
 import * as simpleIcons from "simple-icons";
+import * as legacyIcons from "simple-icons-legacy";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -416,15 +417,76 @@ function brandColor(name, themeName) {
   return hex;
 }
 
+// Real original icons first: Devicon (full-colour brand artwork), then
+// legacy simple-icons for marks removed from current simple-icons
+// (ChatGPT), then Lucide line icons for concepts with no brand logo.
+const DEVICON = {
+  "C#": "csharp/csharp-original", ".NET": "dotnetcore/dotnetcore-original",
+  "ASP.NET Core": "dotnetcore/dotnetcore-original",
+  "ASP.NET MVC": "dotnetcore/dotnetcore-original",
+  ".NET Framework": "dotnetcore/dotnetcore-original",
+  "EF Core": "dotnetcore/dotnetcore-original",
+  "SQL": "azuresqldatabase/azuresqldatabase-original",
+  "SQL Server": "microsoftsqlserver/microsoftsqlserver-original",
+  "SSMS": "microsoftsqlserver/microsoftsqlserver-original",
+  "Azure App Services": "azure/azure-original",
+  "Azure Web Jobs": "azure/azure-original",
+  "Azure Functions": "azure/azure-original",
+  "Azure DevOps": "azuredevops/azuredevops-original",
+  "CI/CD": "githubactions/githubactions-original",
+  "Visual Studio": "visualstudio/visualstudio-original",
+  "VS Code": "vscode/vscode-original",
+};
+const LUCIDE = {
+  "Web API": "globe", "Microservices": "boxes", "LINQ": "filter",
+  "REST APIs": "webhook", "Stored Procedures": "database-zap",
+  "Query Optimization": "gauge", "Performance Tuning": "rocket",
+  "WinForms": "app-window", "AI-assisted coding": "sparkles",
+  "Debugging": "bug", "Refactoring": "refresh-ccw",
+  "Documentation": "book-open", "Test generation": "flask-conical",
+  "Rapid prototyping": "rocket",
+};
+const deviconCache = {};
+function deviconSvg(rel, x, y, size) {
+  if (!(rel in deviconCache)) {
+    try {
+      const raw = readFileSync(join(root, "node_modules", "devicon", "icons", rel + ".svg"), "utf8");
+      deviconCache[rel] = raw.replace(/^\s*<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "");
+    } catch { deviconCache[rel] = null; }
+  }
+  const inner = deviconCache[rel];
+  if (!inner) return null;
+  const scale = (size / 128).toFixed(4);
+  return `<g transform="translate(${x} ${y}) scale(${scale})">${inner}</g>`;
+}
+function lucideSvg(name, x, y, size, colour) {
+  try {
+    const raw = readFileSync(join(root, "node_modules", "lucide-static", "icons", name + ".svg"), "utf8");
+    const inner = raw.replace(/<!--[\s\S]*?-->/, "").replace(/^\s*<svg[\s\S]*?>/, "").replace(/<\/svg>\s*$/, "");
+    const scale = (size / 24).toFixed(3);
+    return `<g transform="translate(${x} ${y}) scale(${scale})" fill="none" stroke="${colour}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</g>`;
+  } catch { return null; }
+}
+
 function iconSvg(name, x, y, size, fill, themeName = "light") {
-  const icon = simpleIcons[ICON_KEYS[name] ?? ""];
   const colour = brandColor(name, themeName);
+  if (DEVICON[name]) {
+    const svg = deviconSvg(DEVICON[name], x, y, size);
+    if (svg) return svg;
+  }
+  if (name === "ChatGPT" && legacyIcons.siOpenai?.path) {
+    const scale = (size / 24).toFixed(3);
+    return `<g transform="translate(${x} ${y}) scale(${scale})"><path d="${legacyIcons.siOpenai.path}" fill="${colour}"/></g>`;
+  }
+  if (LUCIDE[name]) {
+    const svg = lucideSvg(LUCIDE[name], x, y, size, colour);
+    if (svg) return svg;
+  }
+  const icon = simpleIcons[ICON_KEYS[name] ?? ""];
   if (icon?.path) {
     const scale = size / 24;
     return `<g transform="translate(${x} ${y}) scale(${scale.toFixed(3)})"><path d="${icon.path}" fill="${colour}"/></g>`;
   }
-  // No logo available: colourful rounded tile with the initial, like the
-  // reference stack tiles.
   return `<rect x="${x}" y="${y}" width="${size}" height="${size}" rx="${size * 0.24}" fill="${colour}"/>` +
     text(x + size / 2, y + size / 2 + size * 0.18, ((name || "?").match(/[A-Za-z0-9]/)?.[0] ?? "?").toUpperCase(),
       { size: size * 0.52, fill: "#FFFFFF", weight: 700, anchor: "middle" });
