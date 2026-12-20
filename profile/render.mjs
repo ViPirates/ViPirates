@@ -73,6 +73,10 @@ function animationCss() {
   css += `@keyframes sweep{0%,18%{transform:translateX(-460px);opacity:0}24%{opacity:.32}42%,100%{transform:translateX(460px);opacity:0}}`;
   css += `.flip{transform-box:fill-box;transform-origin:center;animation:flip 12s ease-in-out infinite}`;
   css += `@keyframes flip{0%{opacity:0;transform:scaleY(.1)}7%,86%{opacity:1;transform:scaleY(1)}93%,100%{opacity:0;transform:scaleY(.4)}}`;
+  // Contribution snake: active squares fade as the snake passes (28s loop,
+  // per-square animation-delay set inline from its serpentine position).
+  css += `.eat{transform-box:fill-box;transform-origin:center;animation:eat 28s linear infinite}`;
+  css += `@keyframes eat{0%,1.5%{opacity:1;transform:scale(1)}3%,94%{opacity:.12;transform:scale(.7)}98%,100%{opacity:1;transform:scale(1)}}`;
   css += `@media (prefers-reduced-motion:reduce){*{animation:none!important}}`;
   return css;
 }
@@ -657,18 +661,43 @@ function streakCard(theme) {
       const x = x0 + wi * pitch, y = y0 + di * pitch;
       if (!day || day.count === 0) {
         inner += square(x, y, cell, theme.squares[0], bucket(wi, 53), 3);
-      } else if (longestDates.has(day.date)) {
-        inner += square(x, y, cell, theme.squares[6], bucket(10 + longestOrder, 30), 3);
-        longestOrder++;
       } else {
-        const level = 2 + Math.min(3, Math.floor((day.count / maxCount) * 4));
-        inner += square(x, y, cell, theme.squares[level], bucket(wi, 53), 3);
+        // Active square: eaten (fades) when the snake reaches it.
+        const order = di % 2 === 0 ? di * 53 + wi : di * 53 + (52 - wi);
+        const delay = ((order / (53 * 7)) * 28).toFixed(2);
+        let fill;
+        if (longestDates.has(day.date)) { fill = theme.squares[6]; longestOrder++; }
+        else {
+          const level = 2 + Math.min(3, Math.floor((day.count / maxCount) * 4));
+          fill = theme.squares[level];
+        }
+        inner += `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="3" fill="${fill}" class="eat" style="animation-delay:${delay}s"/>`;
       }
     }
   });
   monthLabels.forEach(([x, label]) => {
     inner += text(x, y0 - 16, label, { size: 16, fill: theme.secondary, cls: "f1" });
   });
+  // Black snake (theme text colour, so white on the dark card) travelling a
+  // serpentine path over the grid and eating the active squares.
+  {
+    const cx = (wi) => x0 + wi * pitch + cell / 2;
+    const cy = (di) => y0 + di * pitch + cell / 2;
+    let path = `M ${cx(0)} ${cy(0)}`;
+    for (let di = 0; di < 7; di++) {
+      path += ` L ${cx(di % 2 === 0 ? 52 : 0)} ${cy(di)}`;
+      if (di < 6) path += ` L ${cx(di % 2 === 0 ? 52 : 0)} ${cy(di + 1)}`;
+    }
+    const segments = 10;
+    for (let s = segments - 1; s >= 0; s--) {
+      const size = s === 0 ? 19 : Math.max(9, 16 - s);
+      const opacity = s === 0 ? 1 : (1 - s * 0.07).toFixed(2);
+      const eye = s === 0
+        ? `<circle cx="4" cy="-4" r="2.6" fill="${theme.card}"/>` : "";
+      inner += `<g opacity="${opacity}"><rect x="${-size / 2}" y="${-size / 2}" width="${size}" height="${size}" rx="5" fill="${theme.text}" stroke="${theme.card}" stroke-width="2"/>${eye}` +
+        `<animateMotion dur="28s" begin="${(-s * 0.24).toFixed(2)}s" repeatCount="indefinite" rotate="auto" path="${path}"/></g>`;
+    }
+  }
   // Legend.
   const legendY = y0 + 7 * pitch + 26;
   inner += text(x0, legendY + 13, "Less", { size: 16, fill: theme.secondary, cls: "f2" });
