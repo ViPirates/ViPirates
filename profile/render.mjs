@@ -257,11 +257,11 @@ const glyphFor = (ch) => GLYPHS[ch] ?? GLYPHS[ch.toUpperCase()] ?? GLYPHS[" "];
 
 // ---------- cards ----------
 async function headerCard(theme, themeName) {
-  const W = 1280, H = 420;
+  const W = 1280, H = 440;
   let inner = "";
   // Photo: 40x40 squares, left.
   const levels = await photoLevels(themeName);
-  const cell = 8.2, gap = 1.6, pitch = cell + gap;
+  const cell = 7.6, gap = 1.6, pitch = cell + gap;
   const gridSize = 40 * pitch - gap;
   const px = 48, py = (H - gridSize) / 2;
   inner += `<rect x="${px - 10}" y="${py - 10}" width="${gridSize + 20}" height="${gridSize + 20}" rx="18" fill="none" stroke="${theme.border}" stroke-width="2"/>`;
@@ -277,11 +277,11 @@ async function headerCard(theme, themeName) {
   // Name in pixel squares over a faint random contribution grid.
   const name = config.name || config.username;
   const cols = name.length * 6 - 1;
-  const nCell = 30, nGap = 7, nPitch = nCell + nGap;
+  const nCell = 26, nGap = 6, nPitch = nCell + nGap;
   const nameW = cols * nPitch - nGap, nameH = 7 * nPitch - nGap;
   const areaX = 540, areaW = W - areaX - 44;
   const nx = areaX + (areaW - nameW) / 2;
-  const ny = 36;
+  const ny = 78;
   const rand = rng("header-grid-" + name);
   const bgCols = cols + 6, bgRows = 8;
   const bgX = nx - 3 * nPitch, bgY = ny - nPitch;
@@ -315,7 +315,7 @@ async function headerCard(theme, themeName) {
   inner += `<g clip-path="url(#nameClip)"><rect class="sweep" x="${nx}" y="${ny - 10}" width="180" height="${nameH + 20}" fill="url(#sweepGrad)"/></g>`;
   // Role, location (only if set), username.
   const centreX = areaX + areaW / 2;
-  let ty = ny + nameH + 48;
+  let ty = ny + nameH + 58;
   const roleSize = Math.min(34, Math.floor(areaW / Math.max(1, config.role.length * 0.62)));
   inner += text(centreX, ty, config.role, { size: roleSize, fill: theme.text, weight: 700, anchor: "middle", cls: "f6" });
   ty += 38;
