@@ -81,9 +81,8 @@ function animationCss() {
     const outStart = (58 + b * 0.7).toFixed(1), outEnd = (58 + b * 0.7 + 5).toFixed(1);
     css += `.e${b}{transform-box:fill-box;transform-origin:center;animation:erase${b} 11s ease-in-out infinite}`;
     css += `@keyframes erase${b}{0%,${inStart}%{opacity:0;transform:scale(.3)}${inEnd}%,${outStart}%{opacity:1;transform:scale(1)}${outEnd}%,100%{opacity:0;transform:scale(.3)}}`;
-    // Photo cells (grouped paths, 72x72): identical erase timing/phase,
-    // opacity only -- a scale transform on a grouped path would scale
-    // the whole group, and at 72x72 the pop is invisible anyway.
+    // Photo cells: identical erase timing/phase, opacity only variant
+    // kept for grouped paths.
     css += `.p${b}{animation:perase${b} 11s ease-in-out infinite}`;
     css += `@keyframes perase${b}{0%,${inStart}%{opacity:0}${inEnd}%,${outStart}%{opacity:1}${outEnd}%,100%{opacity:0}}`;
   }
@@ -207,13 +206,13 @@ const fmtDate = (iso) => {
 };
 
 // ---------- photo ----------
-// 72x72 squares with 24 grey shades (was 40x40 / 7 levels) so the face
-// shows accurately (Vi, 2026-12-20): sunglasses, smile, hair and shirt
-// collar are all readable. Light: dark photo parts -> black squares.
-// Dark: flipped with a compressed curve so only the darkest parts
-// (sunglasses) reach pure white and hair stays light grey.
-const PHOTO_N = 72;
-async function photoGrays(themeName) {
+// 40x40 rounded squares, 7 levels from the theme square palette
+// (original version, restored 2026-12-20 per Vi -- the 72x72/24-shade
+// accuracy version looked worse). Light: dark photo parts -> black
+// squares. Dark: same levels through the inverted palette, so dark
+// photo parts -> white squares.
+const PHOTO_N = 40;
+async function photoGrays(theme) {
   // Photo source: avatar.jpg if present, else avatar.jpg.b64 (base64 text,
   // so the repo stays text-only and pushable through UTF-8-only tooling).
   const avatarPath = join(here, "avatar.jpg");
@@ -223,24 +222,14 @@ async function photoGrays(themeName) {
   const { data: pixels } = await sharp(avatarInput)
     .resize(PHOTO_N, PHOTO_N, { fit: "cover" })
     .grayscale()
-    .sharpen({ sigma: 1 })
     .raw()
     .toBuffer({ resolveWithObject: true });
-  const LEVELS = 24;
   const grays = [];
   for (let i = 0; i < PHOTO_N * PHOTO_N; i++) {
     const darkness = (255 - pixels[i]) / 255;
-    let g;
-    if (themeName === "light") {
-      const t = Math.min(1, Math.max(0, (darkness - 0.04) / 0.92));
-      g = 255 - 255 * Math.pow(t, 1.05);
-    } else {
-      const t = Math.min(1, Math.max(0, (darkness - 0.05) / 0.9));
-      g = 22 + 233 * Math.pow(t, 1.9);
-    }
-    const q = Math.round(Math.round((g / 255) * (LEVELS - 1)) / (LEVELS - 1) * 255);
-    const h = q.toString(16).padStart(2, "0");
-    grays.push(`#${h}${h}${h}`);
+    const t = Math.min(1, Math.max(0, (darkness - 0.04) / 0.92));
+    const level = Math.round(t * 6); // 7 levels, 0..6
+    grays.push(theme.squares[level]);
   }
   return grays;
 }
@@ -283,9 +272,9 @@ const glyphFor = (ch) => GLYPHS[ch] ?? GLYPHS[ch.toUpperCase()] ?? GLYPHS[" "];
 async function headerCard(theme, themeName) {
   const W = 1280, H = 440;
   let inner = "";
-  // Photo: 72x72 squares, left, grouped into one path per
-  // (erase bucket, shade) so the finer grid stays a small file.
-  const grays = await photoGrays(themeName);
+  // Photo: 40x40 rounded squares, left, one rect per square with the
+  // same erase bucket classes as the VI squares.
+  const grays = await photoGrays(theme);
   const pitch = 366.4 / PHOTO_N, cell = pitch * 0.84;
   const gridSize = PHOTO_N * pitch - (pitch - cell);
   // Photo grid perfectly centred in the left section (card edge to
@@ -293,21 +282,12 @@ async function headerCard(theme, themeName) {
   // frame rect adds an equal 10px on every side.
   const px = (500 - gridSize) / 2, py = (H - gridSize) / 2;
   inner += `<g><rect x="${px - 10}" y="${py - 10}" width="${gridSize + 20}" height="${gridSize + 20}" rx="18" fill="none" stroke="${theme.border}" stroke-width="2"/>`;
-  const groups = new Map();
   for (let gy = 0; gy < PHOTO_N; gy++) {
     for (let gx = 0; gx < PHOTO_N; gx++) {
       const fill = grays[gy * PHOTO_N + gx];
       const b = bucket(gx + gy, 2 * PHOTO_N);
-      const k = b + "|" + fill;
-      if (!groups.has(k)) groups.set(k, "");
-      const x = (px + gx * pitch).toFixed(1), y = (py + gy * pitch).toFixed(1);
-      const c = cell.toFixed(1);
-      groups.set(k, groups.get(k) + `M${x} ${y}h${c}v${c}h-${c}z`);
+      inner += square(px + gx * pitch, py + gy * pitch, Number(cell.toFixed(1)), fill, b, 2, "e");
     }
-  }
-  for (const [k, d] of groups) {
-    const [b, fill] = k.split("|");
-    inner += `<path class="p${b}" d="${d}" fill="${fill}"/>`;
   }
   inner += `</g>`;
   // Divider.
@@ -1128,7 +1108,7 @@ function streakCard(theme) {
     const keyTimes = sampleSteps.map((st) => (timeAtStep[st] / DUR).toFixed(4));
     // Hold final state through the fade, jump back while invisible.
     const resetTimes = [(fadeEnd / DUR).toFixed(4), "0.9850", "0.9851", "1"];
-    const allKeyTimes = [...keyTimes, ...resetTimes].join(";");
+    const allKeyTimes = ["0", ...keyTimes, ...resetTimes].join(";"); // SMIL: first keyTime MUST be 0
 
     // Rainbow RGB skin, shifting with snake size: head hue rotates
     // green (120) -> cyan -> blue -> magenta (320) as length grows
@@ -1157,11 +1137,11 @@ function streakCard(theme) {
     // hue moves slowly, so the shift stays smooth and file small.
     const colourSteps = sampleSteps.filter((_, i) => i % 8 === 0);
     if (colourSteps[colourSteps.length - 1] !== sim.steps) colourSteps.push(sim.steps);
-    const colourKeyTimes = [...colourSteps.map((st) => (timeAtStep[st] / DUR).toFixed(4)),
+    const colourKeyTimes = ["0", ...colourSteps.map((st) => (timeAtStep[st] / DUR).toFixed(4)),
       ...resetTimes].join(";");
     const colourValues = (fMid) => {
       const vals = colourSteps.map((st) => skinColour(fMid, st));
-      return [...vals, vals[vals.length - 1], vals[vals.length - 1], vals[0], vals[0]].join(";");
+      return [vals[0], ...vals, vals[vals.length - 1], vals[vals.length - 1], vals[0], vals[0]].join(";");
     };
 
     // Tapered body layers, tail slice first so head slices paint over.
@@ -1187,7 +1167,9 @@ function streakCard(theme) {
       const initDash = dashVals[0], initOff = offsetVals[0];
       dashVals.push(finalDash, finalDash, initDash, initDash);
       offsetVals.push(finalOff, finalOff, initOff, initOff);
-      bodyLayers += `<use href="#snakeRoute" fill="none" stroke="${skinColour(fMid, 0)}" ` +
+      dashVals.unshift(initDash); // value at keyTime 0 (hold)
+      offsetVals.unshift(initOff);
+      bodyLayers += `<use href="#snakeRoute" xlink:href="#snakeRoute" fill="none" stroke="${skinColour(fMid, 0)}" ` +
         `stroke-opacity="${opacity.toFixed(2)}" stroke-width="${width.toFixed(1)}" ` +
         `stroke-linejoin="round" stroke-linecap="butt" ` +
         `stroke-dasharray="${initDash}" stroke-dashoffset="${initOff}">` +
@@ -1217,7 +1199,8 @@ function streakCard(theme) {
     const touchArc = initArc + (sim.steps + 0.5) * pitch;
     keyPoints.push((touchArc / totalArc).toFixed(4), (touchArc / totalArc).toFixed(4),
       (initArc / totalArc).toFixed(4), (initArc / totalArc).toFixed(4));
-    const headKeyTimes = [...keyTimes,
+    keyPoints.unshift(keyPoints[0]); // value at keyTime 0 (hold)
+    const headKeyTimes = ["0", ...keyTimes,
       (touchTime / DUR).toFixed(4), "0.9850", "0.9851", "1"].join(";");
     const headSize = 18;
     inner += `<g class="snakeGame"><rect x="${-headSize / 2}" y="${-headSize / 2}" width="${headSize}" height="${headSize}" rx="5" ` +
@@ -1367,7 +1350,7 @@ async function toSvg(card) {
     `@font-face{font-family:'JetBrains Mono';font-weight:400;src:url(data:font/woff2;base64,${regular.toString("base64")}) format('woff2')}` +
     `@font-face{font-family:'JetBrains Mono';font-weight:700;src:url(data:font/woff2;base64,${bold.toString("base64")}) format('woff2')}` +
     `text{font-family:'JetBrains Mono',ui-monospace,monospace}` + ANIM_CSS;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${card.w}" height="${card.h}" viewBox="0 0 ${card.w} ${card.h}" role="img" aria-label="${esc(card.title)}">` +
+  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${card.w}" height="${card.h}" viewBox="0 0 ${card.w} ${card.h}" role="img" aria-label="${esc(card.title)}">` +
     `<title>${esc(card.title)}</title><style>${css}</style>${card.body}</svg>\n`;
 }
 
