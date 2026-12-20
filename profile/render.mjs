@@ -278,17 +278,24 @@ const glyphFor = (ch) => GLYPHS[ch] ?? GLYPHS[ch.toUpperCase()] ?? GLYPHS[" "];
 // ---------- cards ----------
 async function headerCard(theme, themeName) {
   const W = 1280, H = 440;
+  // One consistent 44px padding grid for the whole header, matching
+  // every other card (Vi, 2026-12-20): content bounds are
+  // x 44..1236, y 44..396. Photo frame fills the left bound exactly
+  // (44,44,352x352); divider at x=440 is 44px right of the frame;
+  // the VI section starts 44px right of the divider (x=484) and
+  // ends at the 44px right bound (x=1236). VI grid top = 44 and
+  // tagline baseline = 396, so top/bottom padding match too.
+  const PAD = 44;
   let inner = "";
   // Photo: 40x40 rounded squares, left, one rect per square with the
   // same erase bucket classes as the VI squares.
   const grays = await photoGrays(theme);
-  const pitch = 366.4 / PHOTO_N, cell = pitch * 0.84;
-  const gridSize = PHOTO_N * pitch - (pitch - cell);
-  // Photo grid perfectly centred in the left section (card edge to
-  // divider at x=500) horizontally and in the card vertically; the
-  // frame rect adds an equal 10px on every side.
-  const px = (500 - gridSize) / 2, py = (H - gridSize) / 2;
-  inner += `<g><rect x="${px - 10}" y="${py - 10}" width="${gridSize + 20}" height="${gridSize + 20}" rx="18" fill="none" stroke="${theme.border}" stroke-width="2"/>`;
+  const frameSize = H - 2 * PAD; // 352
+  const frameX = PAD, frameY = PAD;
+  const gridSize = frameSize - 20; // equal 10px frame inset all sides
+  const pitch = gridSize / (PHOTO_N - 0.16), cell = pitch * 0.84;
+  const px = frameX + 10, py = frameY + 10;
+  inner += `<g><rect x="${frameX}" y="${frameY}" width="${frameSize}" height="${frameSize}" rx="18" fill="none" stroke="${theme.border}" stroke-width="2"/>`;
   for (let gy = 0; gy < PHOTO_N; gy++) {
     for (let gx = 0; gx < PHOTO_N; gx++) {
       const fill = grays[gy * PHOTO_N + gx];
@@ -297,16 +304,17 @@ async function headerCard(theme, themeName) {
     }
   }
   inner += `</g>`;
-  // Divider.
-  inner += `<line x1="500" y1="56" x2="500" y2="${H - 56}" stroke="${theme.border}" stroke-width="2"/>`;
+  // Divider, spanning exactly the padded content height.
+  const dividerX = frameX + frameSize + PAD; // 440
+  inner += `<line x1="${dividerX}" y1="${PAD}" x2="${dividerX}" y2="${H - PAD}" stroke="${theme.border}" stroke-width="2"/>`;
   // Name in pixel squares over a faint random contribution grid.
   const name = config.name || config.username;
   const cols = name.length * 6 - 1;
-  const nCell = 26, nGap = 6, nPitch = nCell + nGap;
+  const nCell = 29, nGap = 5, nPitch = nCell + nGap;
   const nameW = cols * nPitch - nGap, nameH = 7 * nPitch - nGap;
-  const areaX = 540, areaW = W - areaX - 44;
+  const areaX = dividerX + PAD, areaW = W - PAD - areaX;
   const nx = areaX + (areaW - nameW) / 2;
-  const ny = 78;
+  const ny = PAD + nPitch;
   const rand = rng("header-grid-" + name);
   const bgCols = cols + 6, bgRows = 8;
   const bgX = nx - 3 * nPitch, bgY = ny - nPitch;
@@ -340,7 +348,9 @@ async function headerCard(theme, themeName) {
   inner += `<g clip-path="url(#nameClip)"><rect class="sweep" x="${nx}" y="${ny - 10}" width="180" height="${nameH + 20}" fill="url(#sweepGrad)"/></g>`;
   // Role, location (only if set), username.
   const centreX = areaX + areaW / 2;
-  let ty = ny + nameH + 58;
+  // Tagline baseline lands exactly on the bottom padding bound
+  // (H - PAD = 396); role sits one 38px line above it.
+  let ty = H - PAD - 38;
   const roleSize = Math.min(34, Math.floor(areaW / Math.max(1, config.role.length * 0.62)));
   inner += text(centreX, ty, config.role, { size: roleSize, fill: theme.text, weight: 700, anchor: "middle", cls: "f6" });
   ty += 38;
@@ -1044,7 +1054,7 @@ function simulateSmartSnake() {
   return smartSnakeCache;
 }
 
-function streakCard(theme) {
+function streakCard(theme, themeName) {
   const W = 1280, H = 360;
   let inner = cardTitle(theme, "CONTRIBUTIONS — LAST YEAR", W, sample);
   const { longest, current, longestDates } = streakStats(data.weeks ?? []);
@@ -1093,9 +1103,10 @@ function streakCard(theme) {
   // bottom-right corner square is off-cycle; 53x7 is odd). Head ends
   // touching its tail, pauses, resets, restarts point-first.
   // Rendering is CSS ONLY (see below): SMIL does not run in the
-  // GitHub <img> on Vi's devices and left the snake frozen. Classic
-  // B&W skin (Vi's decision, 2026-12-20): black on light, white on
-  // dark, tapered mouth -> tail by per-cell scale/opacity windows.
+  // GitHub <img> on Vi's devices and left the snake frozen. Rainbow
+  // RGB skin (Vi's decided theme, restored 2026-12-20) with colour
+  // changing by snake size, tapered mouth -> tail by per-cell
+  // scale/opacity/fill windows -- all CSS, no SMIL.
   // Red blinking dot (white ring so it stands out) shown first with
   // a 1.2s hold, next dot before the previous is eaten.
   {
@@ -1166,9 +1177,11 @@ function streakCard(theme) {
     // into shared classes). Taper: a cell enters at scale 1.06 /
     // opacity 1 (head end) and leaves at scale 0.42 / opacity 0.45
     // (tail end), interpolating as it travels down the body, so the
-    // snapshot body is thick/dark at the mouth, thin/light at the
-    // tail. Classic B&W skin (Vi's decision): black on light, white
-    // on dark. Head = one group moved by CSS transform translate +
+    // snapshot body is thick at the mouth, thin at the tail.
+    // Rainbow RGB skin, colour by snake size (Vi's decided theme):
+    // per-cell CSS fill keyframes -- small snake green, medium
+    // cyan/blue, large full rainbow head -> tail. Head = one group
+    // moved by CSS transform translate +
     // rotate keyframes along the exact simulated path, eyes leading.
     const initLen = sim.initialBody.length;
     // Full head trajectory: initial body (tail -> head), then every
@@ -1195,23 +1208,53 @@ function streakCard(theme) {
         ? (headIdx(0) - j) / Math.max(1, sim.lengths[0] - 1) : 0;
       const fExit = exitStep >= sim.steps
         ? (headIdx(sim.steps) - j) / Math.max(1, sim.lengths[sim.steps] - 1) : 1;
-      // Mid-occupancy moment (body fraction 0.5) for a taper stop, so
-      // scale/opacity track body position, not just elapsed time.
-      let mid = null;
-      if (fEnter < 0.5 && fExit > 0.5) {
-        let mlo = enterStep, mhi = exitStep;
-        while (mlo < mhi) {
-          const mm = Math.floor((mlo + mhi) / 2);
-          if (headIdx(mm) - j >= sim.lengths[mm] * 0.5) mhi = mm; else mlo = mm + 1;
+      // Occupancy point at body fraction 0.5 for taper +
+      // rainbow stops, so scale/opacity/fill track body position and
+      // snake length, not just elapsed time. Each point carries the
+      // snake length at that moment (colour is a function of size).
+      const points = [{ time: enter, f: fEnter, len: sim.lengths[enterStep] }];
+      for (const target of [0.5]) {
+        if (fEnter < target && fExit > target) {
+          let mlo = enterStep, mhi = exitStep;
+          while (mlo < mhi) {
+            const mm = Math.floor((mlo + mhi) / 2);
+            if (headIdx(mm) - j >= sim.lengths[mm] * target) mhi = mm; else mlo = mm + 1;
+          }
+          if (mlo > enterStep && mlo < exitStep) {
+            points.push({ time: timeAtStep[mlo], f: target, len: sim.lengths[mlo] });
+          }
         }
-        if (mlo > enterStep && mlo < exitStep) mid = timeAtStep[mlo];
       }
+      points.push({ time: exit, f: fExit, len: sim.lengths[exitStep] });
       const k = traj[j][0] + "," + traj[j][1];
       if (!intervalsByCell.has(k)) intervalsByCell.set(k, []);
-      intervalsByCell.get(k).push({ enter, exit, fEnter, fExit, mid });
+      intervalsByCell.get(k).push({ enter, exit, fEnter, points });
     }
-    const taperDecl = (f) =>
-      `opacity:${(1 - 0.55 * f).toFixed(2)};transform:scale(${(1.06 - 0.64 * f).toFixed(2)})`;
+    // Rainbow RGB skin, colour by snake size (Vi's decided theme):
+    // head hue rotates 120deg green -> cyan -> blue -> 320deg magenta
+    // as length grows 5 -> 370, and the spectrum span across the body
+    // widens 50deg -> 300deg. Small = green/yellow-green, medium =
+    // cyan/blue/amber, large = full rainbow magenta head -> orange
+    // tail. Head never reaches red, so the red dot (white ring)
+    // always stands out. CSS fill keyframes only -- no SMIL.
+    const hslHex = (h, s, l) => {
+      h = ((h % 360) + 360) % 360;
+      const c = (1 - Math.abs(2 * l - 1)) * s;
+      const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+      const m = l - c / 2;
+      const rgb = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x]
+        : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+      return "#" + rgb.map((v) => Math.round((v + m) * 255).toString(16).padStart(2, "0")).join("").toUpperCase();
+    };
+    const rainbowFill = (len, f) => {
+      const p = Math.min(1, Math.max(0, (len - sim.lengths[0]) / Math.max(1, sim.length - sim.lengths[0])));
+      const headHue = 120 + 200 * p;
+      const span = 50 + 250 * p;
+      const lightness = themeName === "dark" ? 0.58 : 0.45;
+      return hslHex(headHue - f * span, 0.85, lightness);
+    };
+    const taperDecl = (f, len) =>
+      `opacity:${(1 - 0.25 * f).toFixed(2)};transform:scale(${(1.06 - 0.64 * f).toFixed(2)});fill:${rainbowFill(len, f)}`;
     const EPS = 0.04; // percent, ~38ms on/off edge
     const pctN = (t) => Number(((t / DUR) * 100).toFixed(3));
     const classByKeyframes = new Map();
@@ -1226,14 +1269,12 @@ function streakCard(theme) {
         if (!initiallyOn) stops.push([0, "opacity:0"]);
         for (const iv of ivs) {
           if (iv.enter > 0) stops.push([pctN(iv.enter) - EPS, "opacity:0"]);
-          stops.push([pctN(iv.enter), taperDecl(iv.fEnter)]);
-          if (iv.mid !== null) stops.push([pctN(iv.mid), taperDecl(0.5)]);
-          stops.push([pctN(iv.exit), taperDecl(iv.fExit)]);
+          for (const pt of iv.points) stops.push([pctN(pt.time), taperDecl(pt.f, pt.len)]);
           if (iv.exit < fadeStart) stops.push([pctN(iv.exit) + EPS, "opacity:0"]);
         }
         // Jump back to the initial state while the reset fade hides
         // the card (98.5%..98.54%), so the loop restarts point-first.
-        const initDecl = initiallyOn ? taperDecl(ivs[0].fEnter) : "opacity:0";
+        const initDecl = initiallyOn ? taperDecl(ivs[0].points[0].f, ivs[0].points[0].len) : "opacity:0";
         stops.push([98.5, stops[stops.length - 1][1]]);
         stops.push([98.54, initDecl]);
         stops.push([100, initDecl]);
@@ -1245,8 +1286,10 @@ function streakCard(theme) {
           snakeCss += `@keyframes k${cls.slice(1)}{${kf}}` +
             `.${cls}{animation:k${cls.slice(1)} ${DUR}s linear infinite}`;
         }
+        const baseFill = initiallyOn
+          ? rainbowFill(ivs[0].points[0].len, ivs[0].points[0].f) : rainbowFill(sim.lengths[0], 0);
         bodyRects += `<rect class="sc ${cls}" x="${(cx(wi) - 7.5).toFixed(1)}" y="${(cy(di) - 7.5).toFixed(1)}" ` +
-          `width="15" height="15" rx="4" fill="${theme.squares[6]}" opacity="${initiallyOn ? 1 : 0}"/>`;
+          `width="15" height="15" rx="4" fill="${baseFill}" opacity="${initiallyOn ? 1 : 0}"/>`;
       }
     }
     inner += `<style>${snakeCss}</style>`;
@@ -1289,8 +1332,19 @@ function streakCard(theme) {
     const initHeadDecl = headStops[0][1];
     headStops.push([98.54, initHeadDecl]);
     headStops.push([100, initHeadDecl]);
+    // Head rainbow fill by snake size (CSS keyframes, sampled at
+    // every eat + start/full so the hue shift tracks growth).
+    const headFillStops = [[0, `fill:${rainbowFill(sim.lengths[0], 0)}`]];
+    sim.eatSteps.forEach((st) => {
+      headFillStops.push([pctN(timeAtStep[st]), `fill:${rainbowFill(sim.lengths[st], 0)}`]);
+    });
+    headFillStops.push([98.5, `fill:${rainbowFill(sim.length, 0)}`]);
+    headFillStops.push([98.54, `fill:${rainbowFill(sim.lengths[0], 0)}`]);
+    headFillStops.push([100, `fill:${rainbowFill(sim.lengths[0], 0)}`]);
     const headCss = `@keyframes snakeHead{${headStops.map(([p, d]) => `${p}%{${d}}`).join("")}}` +
-      `.snakeHead{transform-box:fill-box;transform-origin:center;animation:snakeHead ${DUR}s linear infinite}`;
+      `.snakeHead{transform-box:fill-box;transform-origin:center;animation:snakeHead ${DUR}s linear infinite}` +
+      `@keyframes snakeHeadFill{${headFillStops.map(([p, d]) => `${p}%{${d}}`).join("")}}` +
+      `.snakeHeadRect{animation:snakeHeadFill ${DUR}s linear infinite}`;
     inner += `<style>${headCss}</style>`;
     const headSize = 18;
     const [initHx, initHy] = headPos(0);
@@ -1300,10 +1354,10 @@ function streakCard(theme) {
     // shows the snake correctly placed (CSS animation overrides it).
     inner += `<g class="snakeGame"><g class="snakeHead" ` +
       `transform="translate(${cx(initHx).toFixed(1)} ${cy(initHy).toFixed(1)}) rotate(${initAngle})">` +
-      `<rect x="${-headSize / 2}" y="${-headSize / 2}" width="${headSize}" height="${headSize}" rx="5" ` +
-      `fill="${theme.squares[6]}" stroke="${theme.card}" stroke-width="2"/>` +
-      `<circle cx="4" cy="-4" r="3.1" fill="${theme.card}"/><circle cx="4" cy="4" r="3.1" fill="${theme.card}"/>` +
-      `<circle cx="5" cy="-4" r="1.5" fill="${theme.squares[6]}"/><circle cx="5" cy="4" r="1.5" fill="${theme.squares[6]}"/>` +
+      `<rect class="snakeHeadRect" x="${-headSize / 2}" y="${-headSize / 2}" width="${headSize}" height="${headSize}" rx="5" ` +
+      `fill="${rainbowFill(sim.lengths[0], 0)}" stroke="${theme.card}" stroke-width="2"/>` +
+      `<circle cx="4" cy="-4" r="3.1" fill="#FFFFFF"/><circle cx="4" cy="4" r="3.1" fill="#FFFFFF"/>` +
+      `<circle cx="5" cy="-4" r="1.5" fill="#111111"/><circle cx="5" cy="4" r="1.5" fill="#111111"/>` +
       `</g></g>`;
 
     // Live score board (Vi, 2026-12-20): pill on the legend line,
@@ -1376,7 +1430,7 @@ function streakCard(theme) {
     inner += text(x0 + 212, legendY + 13, "■ longest streak", { size: 16, fill: theme.secondary, cls: "f4" });
   }
   inner += `<circle class="f4" cx="${x0 + 390}" cy="${legendY + 7}" r="6" fill="#DC2626" stroke="#FFFFFF" stroke-width="1.5"/>`;
-  inner += text(x0 + 404, legendY + 13, "snake fills squares, restarts", { size: 16, fill: theme.secondary, cls: "f4" });
+  inner += text(x0 + 404, legendY + 13, "rainbow snake fills, restarts", { size: 16, fill: theme.secondary, cls: "f4" });
   // Live SCORE pill sits right of this legend text (drawn in the
   // snake block above, x 748..892, same baseline).
   // Side numbers.
@@ -1605,7 +1659,7 @@ for (const themeName of ["light", "dark"]) {
     stack: stackCard(theme, themeName),
     stats: statsCard(theme),
     languages: languagesCard(theme, themeName),
-    streak: streakCard(theme),
+    streak: streakCard(theme, themeName),
     "projects-heading": projectsHeadingCard(theme),
     footer: footerCard(theme),
   };
