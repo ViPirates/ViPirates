@@ -767,7 +767,7 @@ function languagesCard(theme, themeName = "light") {
 let smartSnakeCache = null;
 function simulateSmartSnake() {
   if (smartSnakeCache) return smartSnakeCache;
-  const COLS = 53, ROWS = 7, EXCLUDE = "52,6", GROWTH = 10, SEED = 42; // seed picked by metrics scan
+  const COLS = 53, ROWS = 7, EXCLUDE = "52,6", GROWTH = 2, SEED = 42; // seed picked by metrics scan
   const key = (x, y) => x + "," + y;
   // Deterministic RNG (mulberry32) for cycle shape + dot spawns.
   let seedState = SEED >>> 0;
@@ -880,7 +880,7 @@ function simulateSmartSnake() {
     const bs = new Set(body.map((c) => key(...c)));
     const gap = dist(body[0], body[body.length - 1]);
     let cand = cyc.filter((c) => !bs.has(key(...c)) &&
-      dist(body[0], c) >= 8 && dist(body[0], c) <= Math.min(55, gap - 2));
+      dist(body[0], c) >= 8 && dist(body[0], c) <= Math.min(16, gap - 2));
     if (!cand.length) cand = cyc.filter((c) => !bs.has(key(...c)));
     // Bias spawns to the same row ahead of the head when the straight
     // approach is clear and every straight step is legal, so the
@@ -1114,8 +1114,8 @@ function streakCard(theme, themeName) {
     const HOLD = 1.2;
     const cx = (wi) => x0 + wi * pitch + cell / 2;
     const cy = (di) => y0 + di * pitch + cell / 2;
-    // Accelerating step times, normalised so the grid fills at ~91s
-    // whatever the step count: ~7.4 cells/sec at first, ~16.5 at end.
+    // Accelerating step times, normalised so the grid fills at ~129s
+    // (+2 growth per dot, Vi 2026-12-20: long play, score +1 per dot).
     const weights = [];
     let weightSum = 0;
     for (let step = 0; step < sim.steps; step++) {
@@ -1123,7 +1123,7 @@ function streakCard(theme, themeName) {
       const w = 1.45 + (0.65 - 1.45) * u;
       weights.push(w); weightSum += w;
     }
-    const TRAVEL = 89.8;
+    const TRAVEL = 128; // +2 growth: longer game, ~135s loop
     const timeAtStep = [HOLD];
     let clock = HOLD;
     for (let step = 0; step < sim.steps; step++) {
@@ -1213,7 +1213,7 @@ function streakCard(theme, themeName) {
       // snake length, not just elapsed time. Each point carries the
       // snake length at that moment (colour is a function of size).
       const points = [{ time: enter, f: fEnter, len: sim.lengths[enterStep] }];
-      for (const target of [0.5]) {
+      for (const target of []) { // mid stop dropped: size
         if (fEnter < target && fExit > target) {
           let mlo = enterStep, mhi = exitStep;
           while (mlo < mhi) {
@@ -1322,7 +1322,18 @@ function streakCard(theme, themeName) {
       }
       angle = a; prevAngle = a;
       if (s === 0) headStops.push([0, headDecl(cx(hx), cy(hy), angle)]);
-      headStops.push([pctN(timeAtStep[s]), headDecl(cx(hx), cy(hy), angle)]);
+      // Stop only at corner cells (next step turns) and the final
+      // step: CSS interpolates straight runs along the exact path,
+      // far fewer keyframes at +2 growth. Angle at a corner stop is
+      // the incoming direction; rotation to the new direction then
+      // interpolates over the next run's first moments.
+      const corner = s < sim.steps && (() => {
+        const [nx, ny] = headPos(s + 1);
+        return Math.sign(nx - hx) !== Math.sign(hx - px) ||
+          Math.sign(ny - hy) !== Math.sign(hy - py);
+      })();
+      if (corner || s === sim.steps)
+        headStops.push([pctN(timeAtStep[s]), headDecl(cx(hx), cy(hy), angle)]);
     }
     const headCell = sim.finalBody[0], tailCell = sim.finalBody[sim.finalBody.length - 1];
     const lungeX = cx((headCell[0] + tailCell[0]) / 2);
@@ -1344,7 +1355,15 @@ function streakCard(theme, themeName) {
     const headCss = `@keyframes snakeHead{${headStops.map(([p, d]) => `${p}%{${d}}`).join("")}}` +
       `.snakeHead{transform-box:fill-box;transform-origin:center;animation:snakeHead ${DUR}s linear infinite}` +
       `@keyframes snakeHeadFill{${headFillStops.map(([p, d]) => `${p}%{${d}}`).join("")}}` +
-      `.snakeHeadRect{animation:snakeHeadFill ${DUR}s linear infinite}`;
+      `.snakeHeadRect{animation:snakeHeadFill ${DUR}s linear infinite}` +
+      // Tongue in/out (Vi, 2026-12-20): pink forked tongue flicks
+      // out of the mouth every ~1.2s, inside the rotating head
+      // group so it always points where the snake is heading.
+      `@keyframes snakeTongue{0%,52%{opacity:0;transform:scaleX(0)}` +
+      `62%{opacity:1;transform:scaleX(1)}74%{opacity:1;transform:scaleX(.55)}` +
+      `86%{opacity:1;transform:scaleX(1)}96%,100%{opacity:0;transform:scaleX(0)}}` +
+      `.snakeTongue{transform-box:fill-box;transform-origin:left center;` +
+      `animation:snakeTongue 1.2s ease-in-out infinite}`;
     inner += `<style>${headCss}</style>`;
     const headSize = 18;
     const [initHx, initHy] = headPos(0);
@@ -1358,12 +1377,14 @@ function streakCard(theme, themeName) {
       `fill="${rainbowFill(sim.lengths[0], 0)}" stroke="${theme.card}" stroke-width="2"/>` +
       `<circle cx="4" cy="-4" r="3.1" fill="#FFFFFF"/><circle cx="4" cy="4" r="3.1" fill="#FFFFFF"/>` +
       `<circle cx="5" cy="-4" r="1.5" fill="#111111"/><circle cx="5" cy="4" r="1.5" fill="#111111"/>` +
+      `<path class="snakeTongue" d="M8 0 H15 M15 0 L19.5 -3.5 M15 0 L19.5 3.5" ` +
+      `fill="none" stroke="#F472B6" stroke-width="2.2" stroke-linecap="round" opacity="0"/>` +
       `</g></g>`;
 
     // Live score board (Vi, 2026-12-20): pill on the legend line,
     // right-aligned to the grid edge (x 748..892, same baseline as
     // the legend text). CSS ONLY like the snake: one stacked value
-    // per score state (0, 10, ... +10 per dot eaten), each with an
+    // per score state (0, 1, 2, ... +1 per dot eaten), each with an
     // opacity window that opens exactly at that dot's eat time and
     // closes at the next, flashing red on the update. Final score
     // holds through the tail-touch pause and resets to 0 at 98.54%,
@@ -1403,7 +1424,7 @@ function streakCard(theme, themeName) {
       }
       scoreCss += `@keyframes score${i}{${stops.map(([p, d]) => `${p}%{${d}}`).join("")}}` +
         `.score${i}{animation:score${i} ${DUR}s linear infinite}`;
-      scoreValues += text(880, scoreY + 13, String(i * 10), {
+      scoreValues += text(880, scoreY + 13, String(i), {
         size: 18, fill: theme.text, weight: 700, anchor: "end",
         cls: `scoreVal score${i}`,
       }).replace("<text ", `<text opacity="${i === 0 ? 1 : 0}" `);
