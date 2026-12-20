@@ -1,6 +1,4 @@
-<a href="CHESS.md"><picture><source media="(prefers-color-scheme: dark)" srcset="profile/cards/header-dark.svg"><img src="profile/cards/header-light.svg" alt="VI — Senior Full-Stack Software Engineer" width="100%"></picture></a>
-
-♟ **Tap the photo to play chess vs bot** — the board flips open with green move suggestions.
+<picture><source media="(prefers-color-scheme: dark)" srcset="profile/cards/header-dark.svg"><img src="profile/cards/header-light.svg" alt="VI — Senior Full-Stack Software Engineer" width="100%"></picture>
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="profile/cards/about-dark.svg"><img src="profile/cards/about-light.svg" alt="About — git log" width="100%"></picture>
 
