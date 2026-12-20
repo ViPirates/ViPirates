@@ -81,6 +81,11 @@ function animationCss() {
     const outStart = (58 + b * 0.7).toFixed(1), outEnd = (58 + b * 0.7 + 5).toFixed(1);
     css += `.e${b}{transform-box:fill-box;transform-origin:center;animation:erase${b} 11s ease-in-out infinite}`;
     css += `@keyframes erase${b}{0%,${inStart}%{opacity:0;transform:scale(.3)}${inEnd}%,${outStart}%{opacity:1;transform:scale(1)}${outEnd}%,100%{opacity:0;transform:scale(.3)}}`;
+    // Photo cells (grouped paths, 72x72): identical erase timing/phase,
+    // opacity only -- a scale transform on a grouped path would scale
+    // the whole group, and at 72x72 the pop is invisible anyway.
+    css += `.p${b}{animation:perase${b} 11s ease-in-out infinite}`;
+    css += `@keyframes perase${b}{0%,${inStart}%{opacity:0}${inEnd}%,${outStart}%{opacity:1}${outEnd}%,100%{opacity:0}}`;
   }
   css += `@media (prefers-reduced-motion:reduce){*{animation:none!important;opacity:1!important}}`;
   return css;
@@ -202,7 +207,13 @@ const fmtDate = (iso) => {
 };
 
 // ---------- photo ----------
-async function photoLevels(themeName) {
+// 72x72 squares with 24 grey shades (was 40x40 / 7 levels) so the face
+// shows accurately (Vi, 2026-12-20): sunglasses, smile, hair and shirt
+// collar are all readable. Light: dark photo parts -> black squares.
+// Dark: flipped with a compressed curve so only the darkest parts
+// (sunglasses) reach pure white and hair stays light grey.
+const PHOTO_N = 72;
+async function photoGrays(themeName) {
   // Photo source: avatar.jpg if present, else avatar.jpg.b64 (base64 text,
   // so the repo stays text-only and pushable through UTF-8-only tooling).
   const avatarPath = join(here, "avatar.jpg");
@@ -210,25 +221,28 @@ async function photoLevels(themeName) {
     ? avatarPath
     : Buffer.from((await readFile(join(here, "avatar.jpg.b64"), "utf8")).replace(/\s/g, ""), "base64");
   const { data: pixels } = await sharp(avatarInput)
-    .resize(40, 40, { fit: "cover" })
+    .resize(PHOTO_N, PHOTO_N, { fit: "cover" })
     .grayscale()
+    .sharpen({ sigma: 1 })
     .raw()
     .toBuffer({ resolveWithObject: true });
-  // Light: dark photo parts -> black squares. Dark: flipped, with compressed
-  // top end (gamma-style thresholds) so hair stays grey and only the darkest
-  // parts (sunglasses) reach pure white instead of the whole head blobbing.
-  const thresholds =
-    themeName === "light"
-      ? [0.14, 0.24, 0.34, 0.46, 0.6, 0.78]
-      : [0.14, 0.26, 0.38, 0.52, 0.7, 0.88];
-  const levels = [];
-  for (let i = 0; i < 1600; i++) {
+  const LEVELS = 24;
+  const grays = [];
+  for (let i = 0; i < PHOTO_N * PHOTO_N; i++) {
     const darkness = (255 - pixels[i]) / 255;
-    let level = 0;
-    while (level < 6 && darkness >= thresholds[level]) level++;
-    levels.push(level);
+    let g;
+    if (themeName === "light") {
+      const t = Math.min(1, Math.max(0, (darkness - 0.04) / 0.92));
+      g = 255 - 255 * Math.pow(t, 1.05);
+    } else {
+      const t = Math.min(1, Math.max(0, (darkness - 0.05) / 0.9));
+      g = 22 + 233 * Math.pow(t, 1.9);
+    }
+    const q = Math.round(Math.round((g / 255) * (LEVELS - 1)) / (LEVELS - 1) * 255);
+    const h = q.toString(16).padStart(2, "0");
+    grays.push(`#${h}${h}${h}`);
   }
-  return levels;
+  return grays;
 }
 
 // ---------- 5x7 pixel font for the header name ----------
@@ -269,21 +283,31 @@ const glyphFor = (ch) => GLYPHS[ch] ?? GLYPHS[ch.toUpperCase()] ?? GLYPHS[" "];
 async function headerCard(theme, themeName) {
   const W = 1280, H = 440;
   let inner = "";
-  // Photo: 40x40 squares, left.
-  const levels = await photoLevels(themeName);
-  const cell = 7.6, gap = 1.6, pitch = cell + gap;
-  const gridSize = 40 * pitch - gap;
+  // Photo: 72x72 squares, left, grouped into one path per
+  // (erase bucket, shade) so the finer grid stays a small file.
+  const grays = await photoGrays(themeName);
+  const pitch = 366.4 / PHOTO_N, cell = pitch * 0.84;
+  const gridSize = PHOTO_N * pitch - (pitch - cell);
   // Photo grid perfectly centred in the left section (card edge to
   // divider at x=500) horizontally and in the card vertically; the
   // frame rect adds an equal 10px on every side.
   const px = (500 - gridSize) / 2, py = (H - gridSize) / 2;
   inner += `<g><rect x="${px - 10}" y="${py - 10}" width="${gridSize + 20}" height="${gridSize + 20}" rx="18" fill="none" stroke="${theme.border}" stroke-width="2"/>`;
-  for (let gy = 0; gy < 40; gy++) {
-    for (let gx = 0; gx < 40; gx++) {
-      const level = levels[gy * 40 + gx];
-      inner += square(px + gx * pitch, py + gy * pitch, cell, theme.squares[level],
-        bucket(gx + gy, 80), 2, "e");
+  const groups = new Map();
+  for (let gy = 0; gy < PHOTO_N; gy++) {
+    for (let gx = 0; gx < PHOTO_N; gx++) {
+      const fill = grays[gy * PHOTO_N + gx];
+      const b = bucket(gx + gy, 2 * PHOTO_N);
+      const k = b + "|" + fill;
+      if (!groups.has(k)) groups.set(k, "");
+      const x = (px + gx * pitch).toFixed(1), y = (py + gy * pitch).toFixed(1);
+      const c = cell.toFixed(1);
+      groups.set(k, groups.get(k) + `M${x} ${y}h${c}v${c}h-${c}z`);
     }
+  }
+  for (const [k, d] of groups) {
+    const [b, fill] = k.split("|");
+    inner += `<path class="p${b}" d="${d}" fill="${fill}"/>`;
   }
   inner += `</g>`;
   // Divider.
@@ -707,141 +731,220 @@ function languagesCard(theme, themeName = "light") {
   return frame(theme, W, H, inner, "Languages");
 }
 
-// Smart snake AI simulation (see streakCard for the design notes).
+// Perfect-snake AI simulation (see streakCard for design notes).
+// Hamiltonian cycle + safe shortcuts, the proven perfect-play
+// algorithm (lkforge.com/games/snake/blog-how-the-ai-works,
+// kongesque.com/blog/perfect-snake-ai,
+// emergentmind.com/visualizations/snake-hamiltonian):
+//  - The body always stays a contiguous arc on a Hamiltonian cycle
+//    (in cycle order), so following the cycle can never collide.
+//  - A shortcut to a neighbour is legal only if
+//    d(head,candidate) < d(head,tail) - buffer, where buffer is a
+//    fixed margin plus pending growth -- the head can never jump
+//    past its tail or trap itself.
+//  - Route to the dot is A*/BFS shortest path constrained by that
+//    invariant (shortest legal shortcut); fallback is the safe move
+//    closest to the dot, else follow the cycle.
+//  - Shortcuts stop once the board is >60% full; then it winds the
+//    cycle to fill the remaining squares.
+// The cycle itself is randomised (macro-block perimeters merged along
+// a random spanning tree, deterministic seed) so the route winds
+// organically instead of sweeping stripes. 53x7 is odd, so no cycle
+// covers all 371 squares: the cycle covers 370 (only the bottom-right
+// corner square (52,6) is off-cycle) and the snake fills all 370.
 // Deterministic seed; cached so light+dark renders share one run.
 let smartSnakeCache = null;
 function simulateSmartSnake() {
   if (smartSnakeCache) return smartSnakeCache;
   const COLS = 53, ROWS = 7, EXCLUDE = "52,6", GROWTH = 10, SEED = 103;
   const key = (x, y) => x + "," + y;
-  // Hamiltonian cycle over 370 of 371 cells (53x7 is odd, so no cycle
-  // covers every square; the bottom-right corner stays off-cycle).
-  // Built from 2x7 column-pair cycles merged along the bottom edge,
-  // with the last column's top six cells spliced in.
-  const succ = new Map();
-  const addCycle = (cells) =>
-    cells.forEach((c, i) => succ.set(key(...c), cells[(i + 1) % cells.length]));
-  for (let k = 0; k < 26; k++) {
-    const a = 2 * k, b = a + 1, cells = [];
-    for (let r = 0; r < 7; r++) cells.push([a, r]);
-    for (let r = 6; r >= 0; r--) cells.push([b, r]);
-    addCycle(cells);
-  }
-  for (let k = 0; k < 25; k++) {
-    const b = 2 * k + 1, aB = b + 1;
-    succ.set(key(b, 6), [aB, 6]);
-    succ.set(key(aB, 5), [b, 5]);
-  }
-  for (const r of [0, 2, 4]) {
-    succ.set(key(51, r + 1), [52, r + 1]);
-    succ.set(key(52, r + 1), [52, r]);
-    succ.set(key(52, r), [51, r]);
-  }
-  const cyc = [[0, 0]];
-  let cur = succ.get("0,0");
-  while (key(...cur) !== "0,0") { cyc.push(cur); cur = succ.get(key(...cur)); }
-  const idx = new Map(cyc.map((c, i) => [key(...c), i]));
-  const N = cyc.length;
-  const dist = (a, b) => (idx.get(key(...b)) - idx.get(key(...a)) + N) % N;
-  const nbrs = ([x, y]) =>
-    [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]
-      .filter(([a, b]) => a >= 0 && a < COLS && b >= 0 && b < ROWS && key(a, b) !== EXCLUDE);
-  function bfs(start, goal, blocked) {
-    if (key(...start) === key(...goal)) return [];
-    const prev = new Map([[key(...start), null]]);
-    const q = [start];
-    while (q.length) {
-      const c = q.shift();
-      for (const n of nbrs(c)) {
-        const nk = key(...n);
-        if (prev.has(nk) || (blocked.has(nk) && nk !== key(...goal))) continue;
-        prev.set(nk, c);
-        if (nk === key(...goal)) {
-          const p = [];
-          let cur2 = n;
-          while (key(...cur2) !== key(...start)) { p.push(cur2); cur2 = prev.get(key(...cur2)); }
-          return p.reverse();
-        }
-        q.push(n);
-      }
-    }
-    return null;
-  }
-  // Deterministic RNG (mulberry32) for dot spawns.
-  let s = SEED >>> 0;
-  const rng = () => {
-    s = (s + 0x6D2B79F5) >>> 0;
-    let t = s;
+  // Deterministic RNG (mulberry32) for cycle shape + dot spawns.
+  let seedState = SEED >>> 0;
+  const rand = () => {
+    seedState = (seedState + 0x6D2B79F5) >>> 0;
+    let t = seedState;
     t = Math.imul(t ^ (t >>> 15), t | 1);
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+  // Randomised Hamiltonian cycle over 52x7: partition into macro blocks
+  // (2x2 rows 0-3, 2x3 rows 4-6), start from each block's perimeter
+  // cycle, merge neighbouring cycles along a random spanning tree of
+  // blocks by swapping parallel border edges. Then splice the x=52
+  // column pairs in; (52,6) stays off-cycle.
+  const cyc = (() => {
+    const adj = new Map(), cells = new Map();
+    const addCell = (x, y) => { adj.set(key(x, y), new Set()); cells.set(key(x, y), [x, y]); };
+    const link = (a, b) => { adj.get(key(...a)).add(key(...b)); adj.get(key(...b)).add(key(...a)); };
+    const unlink = (a, b) => { adj.get(key(...a)).delete(key(...b)); adj.get(key(...b)).delete(key(...a)); };
+    const has = (a, b) => adj.get(key(...a))?.has(key(...b));
+    for (let x = 0; x < 52; x++) for (let y = 0; y < 7; y++) addCell(x, y);
+    const blocks = [];
+    for (let mx = 0; mx < 26; mx++) {
+      blocks.push({ x0: mx * 2, y0: 0, w: 2, h: 2, mx, my: 0 });
+      blocks.push({ x0: mx * 2, y0: 2, w: 2, h: 2, mx, my: 1 });
+      blocks.push({ x0: mx * 2, y0: 4, w: 2, h: 3, mx, my: 2 });
+    }
+    for (const b of blocks) {
+      const per = [];
+      for (let x = b.x0; x < b.x0 + b.w; x++) per.push([x, b.y0]);
+      for (let y = b.y0 + 1; y < b.y0 + b.h; y++) per.push([b.x0 + b.w - 1, y]);
+      for (let x = b.x0 + b.w - 2; x >= b.x0; x--) per.push([x, b.y0 + b.h - 1]);
+      for (let y = b.y0 + b.h - 2; y > b.y0; y--) per.push([b.x0, y]);
+      per.forEach((c, i) => link(c, per[(i + 1) % per.length]));
+    }
+    const at = (mx, my) => blocks.find((b) => b.mx === mx && b.my === my);
+    const macroEdges = [];
+    for (let mx = 0; mx < 26; mx++) for (let my = 0; my < 3; my++) {
+      if (mx < 25) macroEdges.push([at(mx, my), at(mx + 1, my), "h"]);
+      if (my < 2) macroEdges.push([at(mx, my), at(mx, my + 1), "v"]);
+    }
+    macroEdges.sort(() => rand() - 0.5);
+    const parent = blocks.map((_, i) => i);
+    const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+    for (const [A, B, dir] of macroEdges) {
+      const ia = blocks.indexOf(A), ib = blocks.indexOf(B);
+      if (find(ia) === find(ib)) continue;
+      let done = false;
+      if (dir === "h") {
+        const xL = A.x0 + A.w - 1, xR = B.x0;
+        const yTop = Math.max(A.y0, B.y0), yBot = Math.min(A.y0 + A.h, B.y0 + B.h) - 1;
+        const ys = [];
+        for (let y = yTop; y < yBot; y++) ys.push(y);
+        ys.sort(() => rand() - 0.5);
+        for (const y of ys) {
+          if (has([xL, y], [xL, y + 1]) && has([xR, y], [xR, y + 1])) {
+            unlink([xL, y], [xL, y + 1]); unlink([xR, y], [xR, y + 1]);
+            link([xL, y], [xR, y]); link([xL, y + 1], [xR, y + 1]);
+            done = true; break;
+          }
+        }
+      } else {
+        const yT = A.y0 + A.h - 1, yB = B.y0, x = A.x0;
+        if (has([x, yT], [x + 1, yT]) && has([x, yB], [x + 1, yB])) {
+          unlink([x, yT], [x + 1, yT]); unlink([x, yB], [x + 1, yB]);
+          link([x, yT], [x, yB]); link([x + 1, yT], [x + 1, yB]);
+          done = true;
+        }
+      }
+      if (!done) throw new Error("snake cycle merge failed");
+      parent[find(ia)] = find(ib);
+    }
+    for (const y of [0, 2, 4]) {
+      if (has([51, y], [51, y + 1])) {
+        addCell(52, y); addCell(52, y + 1);
+        unlink([51, y], [51, y + 1]);
+        link([51, y], [52, y]); link([52, y], [52, y + 1]); link([52, y + 1], [51, y + 1]);
+      }
+    }
+    const order = [[0, 0]];
+    let prev = null, cur = [0, 0];
+    for (let i = 0; i < adj.size; i++) {
+      const nexts = [...adj.get(key(...cur))].map((k) => cells.get(k))
+        .filter((c) => !prev || key(...c) !== key(...prev));
+      if (!nexts.length) break;
+      prev = cur; cur = nexts[0];
+      if (key(...cur) === "0,0") break;
+      order.push(cur);
+    }
+    if (order.length !== adj.size)
+      throw new Error(`snake cycle traverse ${order.length}/${adj.size}`);
+    return order;
+  })();
+  const N = cyc.length;
+  const idx = new Map(cyc.map((c, i) => [key(...c), i]));
+  const dist = (a, b) => (idx.get(key(...b)) - idx.get(key(...a)) + N) % N;
+  const nbrs = ([x, y]) =>
+    [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]
+      .filter(([a, b]) => a >= 0 && a < COLS && b >= 0 && b < ROWS && key(a, b) !== EXCLUDE);
   let body = [];
-  for (let i = 0; i < 5; i++) body.push(cyc[100 - i]); // head first
+  for (let i = 0; i < 5; i++) body.push(cyc[100 - i]); // head first, contiguous arc
+  const initialBody = body.map((c) => [...c]);
   let pending = 0, dots = 0, steps = 0, shortcuts = 0, bfsSteps = 0;
-  const foods = [], eatSteps = [], headPath = [body[0]];
-  const bodyStates = [body.map((c) => [...c])];
+  const foods = [], eatSteps = [], headPath = [body[0]], lengths = [body.length];
+  const margin = (len) => (len < N * 0.85 ? 1 : 0);
+  const skippedOf = (b) => (N - b.length) - (dist(b[0], b[b.length - 1]) - 1);
   function spawn() {
     const bs = new Set(body.map((c) => key(...c)));
-    let cand = cyc.filter((c) => !bs.has(key(...c)) && dist(body[0], c) >= 8 && dist(body[0], c) <= 40);
+    const gap = dist(body[0], body[body.length - 1]);
+    let cand = cyc.filter((c) => !bs.has(key(...c)) &&
+      dist(body[0], c) >= 8 && dist(body[0], c) <= Math.min(55, gap - 2));
     if (!cand.length) cand = cyc.filter((c) => !bs.has(key(...c)));
-    const f = cand.length ? cand[Math.floor(rng() * cand.length)] : null;
+    const f = cand.length ? cand[Math.floor(rand() * cand.length)] : null;
     if (f) foods.push(f);
     return f;
   }
   let food = spawn();
-  // Safety check for one move: preserves cycle order, never jumps
-  // past the tail, head-tail gap stays above pending growth, and
-  // skipped squares stay within budget (0 in the endgame).
+  // Legal move: spec invariant d(head,cand) < d(head,tail) - buffer
+  // (buffer = margin + pending growth), plus a skipped-squares budget
+  // that shrinks to zero in the endgame so pockets always flush out.
   function legal(b, p, n) {
     if (b.some((c) => key(...c) === key(...n))) return null;
+    const gap = dist(b[0], b[b.length - 1]);
     const d = dist(b[0], n);
-    if (d === 0 || d > 60) return null;
-    const nb = [n, ...b];
+    if (d === 0) return null;
+    const fill = b.length / N;
     let np = p + (key(...n) === key(...food) ? GROWTH : 0);
+    const buffer = margin(b.length) + Math.min(np, N - b.length);
+    const finalFill = b.length + np >= N - skippedOf(b);
+    if (d >= gap - buffer && !(d === 1 && finalFill)) {
+      if (!(d === 1 && gap > np)) return null;
+    }
+    const nb = [n, ...b];
     if (np > 0) np--; else nb.pop();
     if (nb.length + np > N) np = N - nb.length;
-    const newgap = dist(nb[0], nb[nb.length - 1]);
-    const skipped = (N - newgap) - nb.length;
-    const K = nb.length < 250 ? 14 : nb.length < 320 ? 4 : 0;
-    if (nb.length < N - 2 && newgap <= np + 1) return null;
+    const newGap = dist(nb[0], nb[nb.length - 1]);
+    if (nb.length < N && newGap <= np && nb.length + np < N) return null;
+    const skipped = skippedOf(nb);
+    const K = fill < 0.4 ? 36 : fill < 0.6 ? 14 : 0;
     if (skipped > K && d > 1) return null;
-    return { body: nb, pending: np, d, newgap };
+    return { body: nb, pending: np, d, skipped };
   }
-  while (steps < 8000) {
+  // A* shortest path to the dot; every step must be legal in the
+  // simulated state, so the route is the shortest legal shortcut.
+  function astarPath(start, goal, b, p) {
+    const h = (c) => Math.abs(c[0] - goal[0]) + Math.abs(c[1] - goal[1]);
+    const open = [{ c: start, b, p, path: [], g: 0 }];
+    const seen = new Map([[key(...start), 0]]);
+    while (open.length) {
+      let bi = 0;
+      for (let i = 1; i < open.length; i++)
+        if (open[i].g + h(open[i].c) < open[bi].g + h(open[bi].c)) bi = i;
+      const cur = open.splice(bi, 1)[0];
+      if (key(...cur.c) === key(...goal) && cur.path.length) return cur.path;
+      if (cur.path.length > 90) continue;
+      for (const n of nbrs(cur.c)) {
+        const r = legal(cur.b, cur.p, n);
+        if (!r) continue;
+        const g = cur.g + 1;
+        if (seen.has(key(...n)) && seen.get(key(...n)) <= g) continue;
+        seen.set(key(...n), g);
+        open.push({ c: n, b: r.body, p: r.pending, path: [...cur.path, n], g });
+      }
+    }
+    return null;
+  }
+  while (steps < 12000) {
     if (body.length >= N || !food) break;
     const head = body[0];
+    const fill = body.length / N;
     let nxt = null;
-    // Direct BFS route when the dot is near, if fully safe.
-    if (Math.abs(head[0] - food[0]) + Math.abs(head[1] - food[1]) <= 7) {
-      const blocked = new Set(body.map((c) => key(...c)));
-      if (pending === 0) blocked.delete(key(...body[body.length - 1]));
-      const path = bfs(head, food, blocked);
-      if (path) {
-        let b = body, p = pending, ok = true;
-        for (const cell of path) {
-          const r = legal(b, p, cell);
-          if (!r) { ok = false; break; }
-          b = r.body; p = r.pending;
-        }
-        if (ok) { nxt = path[0]; bfsSteps++; }
-      }
+    if (fill <= 0.6) {
+      const path = astarPath(head, food, body, pending);
+      if (path) { nxt = path[0]; bfsSteps++; }
     }
     if (!nxt) {
       const cands = [];
       for (const n of nbrs(head)) {
         const r = legal(body, pending, n);
-        if (r) cands.push({ n, d: r.d, newgap: r.newgap });
+        // Stop shortcuts once the board is >60% full; wind the cycle.
+        if (r && (fill <= 0.6 || r.d === 1)) cands.push({ n, d: r.d });
       }
       if (!cands.length) break; // head touching tail: reset point
       const fd = dist(head, food);
-      cands.sort((A, B) => {
-        const ta = key(...A.n) === key(...food) && A.newgap < GROWTH + 15 && body.length < 300 ? 1000 : 0;
-        const tb = key(...B.n) === key(...food) && B.newgap < GROWTH + 15 && body.length < 300 ? 1000 : 0;
-        return (ta - tb) ||
-          ((A.d > fd ? 1 : 0) - (B.d > fd ? 1 : 0)) ||
-          ((dist(A.n, food) + 0.2 * A.d) - (dist(B.n, food) + 0.2 * B.d));
-      });
+      cands.sort((A, B) =>
+        ((A.d > fd ? 1 : 0) - (B.d > fd ? 1 : 0)) ||
+        ((dist(A.n, food) + 0.3 * A.d) - (dist(B.n, food) + 0.3 * B.d)));
       nxt = cands[0].n;
     }
     if (dist(head, nxt) > 1) shortcuts++;
@@ -852,7 +955,9 @@ function simulateSmartSnake() {
     if (body.length + pending > N) pending = N - body.length;
     steps++;
     headPath.push(nxt);
-    bodyStates.push(body.map((c) => [...c]));
+    lengths.push(body.length);
+    if (new Set(body.map((c) => key(...c))).size !== body.length)
+      throw new Error("snake self-collision in simulation");
     if (ate) {
       dots++;
       eatSteps.push(steps);
@@ -860,22 +965,16 @@ function simulateSmartSnake() {
       food = spawn();
     }
   }
-  // Assertions: no self-collision in any state, head ends touching
-  // the tail, coverage as simulated (never faked).
-  for (const state of bodyStates) {
-    if (new Set(state.map((c) => key(...c))).size !== state.length) {
-      throw new Error("smart snake self-collision in simulation");
-    }
-  }
   const head = body[0], tail = body[body.length - 1];
   const tailAdj = Math.abs(head[0] - tail[0]) + Math.abs(head[1] - tail[1]);
-  if (N !== 370 || tailAdj !== 1 || body.length < 350) {
-    throw new Error(`smart snake end state invalid: cycle ${N}, length ${body.length}, tailAdj ${tailAdj}`);
+  if (N !== 370 || body.length !== N || tailAdj !== 1 || skippedOf(body) !== 0) {
+    throw new Error(`snake end state invalid: cycle ${N}, length ${body.length}, ` +
+      `tailAdj ${tailAdj}, skipped ${skippedOf(body)}`);
   }
   smartSnakeCache = {
     steps, dots, length: body.length, coverage: body.length / 371,
-    shortcuts, bfsSteps, foods, eatSteps, headPath, bodyStates,
-    finalBody: body,
+    shortcuts, bfsSteps, foods, eatSteps, headPath, lengths,
+    initialBody, finalBody: body,
   };
   return smartSnakeCache;
 }
@@ -921,42 +1020,42 @@ function streakCard(theme) {
   monthLabels.forEach(([x, label]) => {
     inner += text(x, y0 - 16, label, { size: 16, fill: theme.secondary, cls: "f1" });
   });
-  // Smart auto-playing snake game over the contribution grid (Vi,
-  // 2026-12-20): the snake must MOVE SMARTLY, not sweep stripes. A
-  // real snake AI is simulated at render time (deterministic seed):
-  //  - Red blinking dot spawns at varied positions ahead of the head;
-  //    point shows first, snake holds 1.2s, next dot appears just
-  //    before the previous is eaten. +10 growth per dot.
-  //  - Decision each step: if the dot is near, BFS shortest path
-  //    straight to it (direct route, turns toward the dot), taken
-  //    only if every step passes the safety check below.
-  //  - Safety / body avoidance: moves must keep the body in
-  //    Hamiltonian-cycle order (a 370-cell cycle; 53x7 is odd so one
-  //    corner square is off-cycle), never jump past the tail, keep
-  //    head-tail gap greater than pending growth, and keep skipped
-  //    squares within a small budget (shrinking to zero in the
-  //    endgame). This is what stops it trapping itself -- plain
-  //    BFS+tail-chase AI was prototyped and died at ~50-60% cover
-  //    on this thin grid, while this reaches ~98%.
-  //  - Otherwise it takes the safe move that gets closest to the
-  //    dot along the cycle, shortcutting across stripes when safe.
-  // It grows 5 -> ~364 of 371 squares; when no safe move remains the
-  // head is touching its tail, so it pauses, resets and restarts.
-  // Black snake on light, white on dark (dark colour TBD by Vi);
-  // red dot in both modes.
+  // Perfect auto-playing snake game over the contribution grid
+  // (Vi, 2026-12-20). Algorithm: Hamiltonian cycle + safe shortcuts
+  // (see simulateSmartSnake) -- shortest legal route to each red dot,
+  // body avoidance by invariant, shortcuts stop at 60% full, then it
+  // winds the cycle and fills all 370 cycle squares (only the
+  // bottom-right corner square is off-cycle; 53x7 is odd). Head ends
+  // touching its tail, pauses, resets, restarts point-first.
+  // Rendering (Vi: "not proper size mouth to tail, high to low"):
+  // the body is drawn as 16 layered strokes along the exact head
+  // path, each layer covering one slice of the body length with
+  // width tapering head 100% -> tail 35% and shade fading with it.
+  // A dash window [headArc-bodyArc, headArc] slides along the route,
+  // so movement is smooth cell-by-cell, the body follows the exact
+  // head path around corners, and the tail vacates continuously --
+  // no popping squares, no jumps. Black snake on light, white on
+  // dark (Vi kept white); red blinking dot in both modes, shown
+  // first with a 1.2s hold, next dot before the previous is eaten.
   {
     const sim = simulateSmartSnake();
     const HOLD = 1.2;
-    const STEP_FIRST = 0.18, STEP_LAST = 0.065; // 5.6 -> 15.4 cells/sec
     const cx = (wi) => x0 + wi * pitch + cell / 2;
     const cy = (di) => y0 + di * pitch + cell / 2;
-    // Time (s from loop start) at each simulation step; step 0 is the
-    // starting body, held still while the first point shows.
+    // Accelerating step times, normalised so the grid fills at ~91s
+    // whatever the step count: ~7.4 cells/sec at first, ~16.5 at end.
+    const weights = [];
+    let weightSum = 0;
+    for (let step = 0; step < sim.steps; step++) {
+      const u = sim.steps === 1 ? 1 : step / (sim.steps - 1);
+      const w = 1.45 + (0.65 - 1.45) * u;
+      weights.push(w); weightSum += w;
+    }
+    const TRAVEL = 89.8;
     const timeAtStep = [HOLD];
     let clock = HOLD;
     for (let step = 0; step < sim.steps; step++) {
-      const u = sim.steps === 1 ? 1 : step / (sim.steps - 1);
-      clock += STEP_FIRST + (STEP_LAST - STEP_FIRST) * u;
+      clock += (weights[step] / weightSum) * TRAVEL;
       timeAtStep.push(clock);
     }
     const fullTime = clock;
@@ -965,11 +1064,11 @@ function streakCard(theme) {
     const fadeEnd = fadeStart + 1.2;
     const DUR = Math.ceil(fadeEnd + 1.4);
     const pct = (t) => ((t / DUR) * 100).toFixed(2);
-    const eatTimes = sim.eatSteps.map((s) => timeAtStep[s]);
+    const eatTimes = sim.eatSteps.map((st) => timeAtStep[st]);
     if (!globalThis.__snakeLogged) {
       globalThis.__snakeLogged = true;
-      console.log(`smart snake: ${sim.steps} steps, ${sim.dots} dots, length ${sim.length}/371 ` +
-        `(${(sim.coverage * 100).toFixed(1)}% cover), BFS direct steps ${sim.bfsSteps}, ` +
+      console.log(`perfect snake: ${sim.steps} steps, ${sim.dots} dots, length ${sim.length}/371 ` +
+        `(${(sim.coverage * 100).toFixed(1)}% cover), A* steps ${sim.bfsSteps}, ` +
         `shortcuts ${sim.shortcuts}, self-collisions 0; loop ${DUR}s, hold ${HOLD}s, ` +
         `full at ${fullTime.toFixed(1)}s, tail touch ${touchTime.toFixed(1)}s`);
     }
@@ -990,58 +1089,75 @@ function streakCard(theme) {
       }
       css += `.food${fi}{transform-box:fill-box;transform-origin:center;animation:food${fi} ${DUR}s linear infinite}`;
     });
-    // Body: one square per grid cell, shown exactly during the
-    // intervals the simulated body occupies it (tail vacates as it
-    // moves, so covered squares open up behind it -- real snake).
-    const intervals = new Map(); // "x,y" -> [[startStep,endStep),...]
-    const openSince = new Map();
-    sim.bodyStates.forEach((body, s) => {
-      const present = new Set(body.map(([a, b]) => a + "," + b));
-      for (const k of present) if (!openSince.has(k)) openSince.set(k, s);
-      for (const [k, start] of [...openSince]) {
-        if (!present.has(k)) {
-          if (!intervals.has(k)) intervals.set(k, []);
-          intervals.get(k).push([start, s]);
-          openSince.delete(k);
-        }
-      }
-    });
-    for (const [k, start] of openSince) {
-      if (!intervals.has(k)) intervals.set(k, []);
-      intervals.get(k).push([start, sim.steps + 1]); // held to fade
-    }
-    let bodyRects = "";
-    let cellNo = 0;
-    for (const [k, ivs] of intervals) {
-      const [a, b] = k.split(",").map(Number);
-      const stops = [];
-      const firstStart = ivs[0][0];
-      stops.push(`0%{opacity:${firstStart === 0 ? 1 : 0}}`);
-      ivs.forEach(([start, end], ii) => {
-        const tStart = start === 0 ? 0 : timeAtStep[start];
-        const tEnd = end > sim.steps ? fadeStart : timeAtStep[end];
-        if (start > 0) stops.push(`${pct(Math.max(0, tStart - 0.02))}%{opacity:0}`);
-        stops.push(`${pct(tStart)}%{opacity:1}`);
-        stops.push(`${pct(tEnd)}%{opacity:1}`);
-        stops.push(`${pct(Math.min(DUR, tEnd + 0.08))}%{opacity:0}`);
-        if (ii === ivs.length - 1) {
-          stops.push(`98.50%{opacity:0}`);
-          stops.push(`100%{opacity:${firstStart === 0 ? 1 : 0}}`);
-        }
-      });
-      const cls = `sb${cellNo++}`;
-      css += `@keyframes ${cls}{${stops.join("")}}`;
-      css += `.${cls}{animation:${cls} ${DUR}s linear infinite}`;
-      const size = 15;
-      bodyRects += `<rect class="${cls}" x="${(cx(a) - size / 2).toFixed(1)}" y="${(cy(b) - size / 2).toFixed(1)}" ` +
-        `width="${size}" height="${size}" rx="4" fill="${theme.text}" fill-opacity="0.92" ` +
-        `stroke="${theme.card}" stroke-width="1.5"/>`;
-    }
     css += `@keyframes snakeReset{0%,${pct(fadeStart)}%{opacity:1}` +
       `${pct(fadeEnd)}%,98.50%{opacity:0}100%{opacity:1}}`;
     css += `.snakeGame{animation:snakeReset ${DUR}s linear infinite}`;
     inner += `<style>${css}</style>`;
-    inner += `<g class="snakeGame">${bodyRects}</g>`;
+
+    // Route: initial body (tail -> head) prepended so the body window
+    // exists at t=0, then the simulated head path, then the lunge.
+    const head = sim.finalBody[0], tail = sim.finalBody[sim.finalBody.length - 1];
+    const lunge = [(head[0] + tail[0]) / 2, (head[1] + tail[1]) / 2];
+    const route = [...sim.initialBody].reverse().concat(sim.headPath.slice(1), [lunge]);
+    // Relative h/v run-length path (unit cell steps) -- compact, and
+    // shared by every body layer + head via <use>/animateMotion.
+    let routePath = `M${cx(route[0][0])} ${cy(route[0][1])}`;
+    for (let i = 1; i < route.length;) {
+      const dx = route[i][0] - route[i - 1][0], dy = route[i][1] - route[i - 1][1];
+      let run = 1;
+      while (i + run < route.length &&
+             route[i + run][0] - route[i + run - 1][0] === dx &&
+             route[i + run][1] - route[i + run - 1][1] === dy) run++;
+      routePath += dx !== 0 ? `h${dx * pitch * run}` : `v${dy * pitch * run}`;
+      i += run;
+    }
+    const initArc = (sim.initialBody.length - 1) * pitch; // head arc at step 0
+    const totalArc = initArc + (sim.steps + 0.5) * pitch;
+    // Sampled animation keys (every 6 steps): arc interpolation keeps
+    // corners exact; only the speed profile is sampled.
+    const sampleSteps = [];
+    for (let st = 0; st <= sim.steps; st += 6) sampleSteps.push(st);
+    if (sampleSteps[sampleSteps.length - 1] !== sim.steps) sampleSteps.push(sim.steps);
+    const keyTimes = sampleSteps.map((st) => (timeAtStep[st] / DUR).toFixed(4));
+    // Hold final state through the fade, jump back while invisible.
+    const resetTimes = [(fadeEnd / DUR).toFixed(4), "0.9850", "0.9851", "1"];
+    const allKeyTimes = [...keyTimes, ...resetTimes].join(";");
+
+    // Tapered body layers, tail slice first so head slices paint over.
+    const LAYERS = 16, HEAD_W = 13.8, TAIL_RATIO = 0.35;
+    let bodyLayers = "";
+    for (let k = LAYERS - 1; k >= 0; k--) {
+      const f0 = k / LAYERS, f1 = (k + 1) / LAYERS, fMid = (f0 + f1) / 2;
+      const width = HEAD_W * (1 - (1 - TAIL_RATIO) * Math.pow(fMid, 1.25));
+      const opacity = 0.96 - 0.46 * fMid;
+      const dashVals = [], offsetVals = [];
+      const pushState = (st) => {
+        const headArc = initArc + st * pitch;
+        const bodyArc = sim.lengths[st] * pitch;
+        const endArc = headArc + pitch / 2 - f0 * bodyArc;
+        const startArc = headArc + pitch / 2 - f1 * bodyArc;
+        const len = Math.max(0.1, endArc - startArc + 0.7); // slight overlap, no gaps
+        dashVals.push(`${len.toFixed(1)} ${totalArc.toFixed(0)}`);
+        offsetVals.push((-startArc).toFixed(1));
+      };
+      sampleSteps.forEach(pushState);
+      // Final state held, then initial state for the restart.
+      const finalDash = dashVals[dashVals.length - 1], finalOff = offsetVals[offsetVals.length - 1];
+      const initDash = dashVals[0], initOff = offsetVals[0];
+      dashVals.push(finalDash, finalDash, initDash, initDash);
+      offsetVals.push(finalOff, finalOff, initOff, initOff);
+      bodyLayers += `<use href="#snakeRoute" fill="none" stroke="${theme.text}" ` +
+        `stroke-opacity="${opacity.toFixed(2)}" stroke-width="${width.toFixed(1)}" ` +
+        `stroke-linejoin="round" stroke-linecap="butt" ` +
+        `stroke-dasharray="${initDash}" stroke-dashoffset="${initOff}">` +
+        `<animate attributeName="stroke-dasharray" dur="${DUR}s" begin="0s" ` +
+        `repeatCount="indefinite" calcMode="linear" keyTimes="${allKeyTimes}" values="${dashVals.join(";")}"/>` +
+        `<animate attributeName="stroke-dashoffset" dur="${DUR}s" begin="0s" ` +
+        `repeatCount="indefinite" calcMode="linear" keyTimes="${allKeyTimes}" values="${offsetVals.join(";")}"/>` +
+        `</use>`;
+    }
+    inner += `<defs><path id="snakeRoute" d="${routePath}"/></defs>`;
+    inner += `<g class="snakeGame">${bodyLayers}</g>`;
 
     // Red blinking food dots at the simulated spawn positions.
     sim.foods.slice(0, eatTimes.length).forEach(([fa, fb], fi) => {
@@ -1050,31 +1166,22 @@ function streakCard(theme) {
         `<circle cx="${cx(fa)}" cy="${cy(fb)}" r="3" fill="#FFFFFF"/></g></g>`;
     });
 
-    // Head: leads along the simulated path (sharp corner turns),
-    // holds still for HOLD, lunges into the tail at the end, pauses,
-    // then teleports back (while faded out) for the restart.
-    const head = sim.finalBody[0], tail = sim.finalBody[sim.finalBody.length - 1];
-    const lunge = [(head[0] + tail[0]) / 2, (head[1] + tail[1]) / 2];
-    const headRoute = [...sim.headPath, lunge];
-    const path = "M " + headRoute.map(([a, b]) => `${cx(a)} ${cy(b)}`).join(" L ");
-    const totalArc = (sim.steps + 0.5) * pitch;
-    const keyPoints = [], keyTimes = [];
-    const pushKey = (arcSteps, t) => {
-      keyPoints.push((arcSteps * pitch / totalArc).toFixed(4));
-      keyTimes.push((t / DUR).toFixed(4));
-    };
-    pushKey(0, 0);
-    for (let s = 0; s <= sim.steps; s++) pushKey(s, timeAtStep[s]);
-    pushKey(sim.steps + 0.5, touchTime);
-    pushKey(sim.steps + 0.5, DUR * 0.985);
-    pushKey(0, DUR * 0.9851);
-    pushKey(0, DUR);
-    const headSize = 19;
+    // Head: biggest segment, leads along the route with sharp corner
+    // turns, holds still for HOLD, lunges into the tail, pauses, then
+    // jumps back (while faded out) for the restart.
+    const keyPoints = sampleSteps.map((st) =>
+      ((initArc + st * pitch) / totalArc).toFixed(4));
+    const touchArc = initArc + (sim.steps + 0.5) * pitch;
+    keyPoints.push((touchArc / totalArc).toFixed(4), (touchArc / totalArc).toFixed(4),
+      (initArc / totalArc).toFixed(4), (initArc / totalArc).toFixed(4));
+    const headKeyTimes = [...keyTimes,
+      (touchTime / DUR).toFixed(4), "0.9850", "0.9851", "1"].join(";");
+    const headSize = 18;
     inner += `<g class="snakeGame"><rect x="${-headSize / 2}" y="${-headSize / 2}" width="${headSize}" height="${headSize}" rx="5" ` +
       `fill="${theme.text}" stroke="${theme.card}" stroke-width="2"/>` +
-      `<circle cx="4.2" cy="-4.2" r="2.6" fill="${theme.card}"/><circle cx="4.2" cy="4.2" r="2.6" fill="${theme.card}"/>` +
+      `<circle cx="4" cy="-4" r="2.6" fill="${theme.card}"/><circle cx="4" cy="4" r="2.6" fill="${theme.card}"/>` +
       `<animateMotion dur="${DUR}s" begin="0s" repeatCount="indefinite" rotate="auto" ` +
-      `keyPoints="${keyPoints.join(";")}" keyTimes="${keyTimes.join(";")}" calcMode="linear" path="${path}"/></g>`;
+      `keyPoints="${keyPoints.join(";")}" keyTimes="${headKeyTimes}" calcMode="linear" path="${routePath}"/></g>`;
   }
   // Legend.
   const legendY = y0 + 7 * pitch + 26;
@@ -1087,7 +1194,7 @@ function streakCard(theme) {
     inner += text(x0 + 240, legendY + 13, "■ longest streak", { size: 16, fill: theme.secondary, cls: "f4" });
   }
   inner += `<circle class="f4" cx="${x0 + 478}" cy="${legendY + 7}" r="6" fill="#DC2626"/>`;
-  inner += text(x0 + 492, legendY + 13, "smart snake fills squares, restarts", { size: 16, fill: theme.secondary, cls: "f4" });
+  inner += text(x0 + 492, legendY + 13, "perfect snake fills squares, restarts", { size: 16, fill: theme.secondary, cls: "f4" });
   // Side numbers.
   const sx = 940;
   inner += `<line x1="908" y1="92" x2="908" y2="${H - 44}" stroke="${theme.border}" stroke-width="2"/>`;
