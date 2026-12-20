@@ -373,22 +373,57 @@ const ICON_KEYS = {
   "Swagger": "siSwagger", "JSON": "siJson", "Gemini": "siGooglegemini", "Claude": "siClaude",
 };
 
-function iconSvg(name, x, y, size, fill) {
+// Brand colours for skill/link icons, matching the reference design where
+// logos keep their original colours on the black-and-white cards.
+const BRAND_COLORS = {
+  "C#": "#68217A", "SQL": "#336791", "JavaScript": "#E8C90E", "TypeScript": "#3178C6",
+  "ASP.NET Core": "#512BD4", "ASP.NET MVC": "#512BD4", ".NET": "#512BD4",
+  ".NET Framework": "#512BD4", "EF Core": "#512BD4", "Web API": "#0078D4",
+  "Microservices": "#0E7490", "LINQ": "#68217A", "REST APIs": "#059669",
+  "Angular (v8+)": "#DD0031", "jQuery": "#0769AD", "Bootstrap": "#7952B3",
+  "HTML5": "#E34F26", "CSS3": "#1572B6", "MySQL": "#4479A1", "SQL Server": "#CC2927",
+  "Stored Procedures": "#B45309", "Query Optimization": "#0F766E",
+  "Performance Tuning": "#C026D3", "Azure App Services": "#0078D4",
+  "Azure Web Jobs": "#0078D4", "Azure Functions": "#F59E0B", "Azure DevOps": "#0078D7",
+  "CI/CD": "#2563EB", "Git": "#F03C2E", "Postman": "#FF6C37", "Swagger": "#5FA31A",
+  "Visual Studio": "#5C2D91", "SSMS": "#CC2927", "VS Code": "#007ACC",
+  "JSON": "#444444", "WinForms": "#512BD4", "ChatGPT": "#10A37F",
+  "Gemini": "#4285F4", "Claude": "#D97757", "AI-assisted coding": "#7C3AED",
+  "Debugging": "#DC2626", "Refactoring": "#0891B2", "Documentation": "#4F46E5",
+  "Test generation": "#16A34A", "Rapid prototyping": "#EA580C",
+  "GitHub": "#181717", "Instagram": "#E4405F", "LinkedIn": "#0A66C2",
+};
+
+function brandColor(name, themeName) {
   const icon = simpleIcons[ICON_KEYS[name] ?? ""];
+  let hex = BRAND_COLORS[name] ?? (icon?.hex ? "#" + icon.hex : "#512BD4");
+  // Near-black brand marks would vanish on the dark card; flip them light.
+  if (themeName === "dark") {
+    const n = parseInt(hex.slice(1), 16);
+    const lum = (0.299 * (n >> 16 & 255) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255;
+    if (lum < 0.18) hex = "#E6EDF3";
+  }
+  return hex;
+}
+
+function iconSvg(name, x, y, size, fill, themeName = "light") {
+  const icon = simpleIcons[ICON_KEYS[name] ?? ""];
+  const colour = brandColor(name, themeName);
   if (icon?.path) {
     const scale = size / 24;
-    return `<g transform="translate(${x} ${y}) scale(${scale.toFixed(3)})"><path d="${icon.path}" fill="${fill}"/></g>`;
+    return `<g transform="translate(${x} ${y}) scale(${scale.toFixed(3)})"><path d="${icon.path}" fill="${colour}"/></g>`;
   }
-  // Fallback simple line icon: rounded square with the initial.
-  return `<rect x="${x}" y="${y}" width="${size}" height="${size}" rx="${size * 0.22}" fill="none" stroke="${fill}" stroke-width="3"/>` +
-    text(x + size / 2, y + size / 2 + size * 0.18, (name || "?").slice(0, 1).toUpperCase(),
-      { size: size * 0.52, fill, weight: 700, anchor: "middle" });
+  // No logo available: colourful rounded tile with the initial, like the
+  // reference stack tiles.
+  return `<rect x="${x}" y="${y}" width="${size}" height="${size}" rx="${size * 0.24}" fill="${colour}"/>` +
+    text(x + size / 2, y + size / 2 + size * 0.18, ((name || "?").match(/[A-Za-z0-9]/)?.[0] ?? "?").toUpperCase(),
+      { size: size * 0.52, fill: "#FFFFFF", weight: 700, anchor: "middle" });
 }
 
 
 // Skills card: category rows with chips, sized to hold Vi's full list.
-// Logos (monochrome simple-icons) where a real logo exists; clean text
-// chips for concepts and tools with no available logo.
+// Logos in original brand colours where a real logo exists; colourful
+// initial tiles for concepts and tools with no available logo.
 function skillCategories() {
   if (Array.isArray(config.skills) && config.skills.length) return config.skills;
   if (Array.isArray(config.stack) && config.stack.length)
@@ -400,7 +435,7 @@ function hasLogo(name) {
   return Boolean(simpleIcons[ICON_KEYS[name] ?? ""]?.path);
 }
 
-function stackCard(theme) {
+function stackCard(theme, themeName = "light") {
   const W = 1280;
   const categories = skillCategories();
   const labelX = 44, labelW = 252;
@@ -409,7 +444,7 @@ function stackCard(theme) {
   const chipH = 46, chipGap = 10, linePitch = chipH + chipGap;
   const fontSize = 21, charW = fontSize * 0.62;
   const chipWidth = (item) =>
-    Math.ceil(item.length * charW) + 36 + (hasLogo(item) ? 36 : 0);
+    Math.ceil(item.length * charW) + 36 + 36;
 
   // Lay out every category first so the card height fits all chips.
   let y = 96;
@@ -453,10 +488,8 @@ function stackCard(theme) {
         inner += `<g class="f${b}">` +
           `<rect x="${x}" y="${cy}" width="${w}" height="${chipH}" rx="${chipH / 2}" fill="${theme.card}" stroke="${theme.border}" stroke-width="2"/>`;
         let tx = x + 18;
-        if (hasLogo(item)) {
-          inner += iconSvg(item, tx, cy + (chipH - 24) / 2, 24, theme.text);
-          tx += 36;
-        }
+        inner += iconSvg(item, tx, cy + (chipH - 24) / 2, 24, theme.text, themeName);
+        tx += 36;
         inner += text(tx, cy + chipH / 2 + 8, item, { size: fontSize, fill: theme.text });
         inner += `</g>`;
       });
@@ -663,14 +696,14 @@ function filledLinks() {
     });
 }
 
-function linkCard(theme, link) {
+function linkCard(theme, link, themeName = "light") {
   const W = 300, H = 100;
   let inner = "";
   if (link.key === "email") {
     inner += `<g class="f2"><rect x="34" y="30" width="48" height="38" rx="7" fill="none" stroke="${theme.text}" stroke-width="4"/>` +
       `<path d="M38 36 L58 54 L78 36" fill="none" stroke="${theme.text}" stroke-width="4" stroke-linecap="round"/></g>`;
   } else {
-    inner += `<g class="f2">${iconSvg(link.iconName, 36, 28, 44, theme.text)}</g>`;
+    inner += `<g class="f2">${iconSvg(link.iconName, 36, 28, 44, theme.text, themeName)}</g>`;
   }
   inner += text(102, 62, link.label, { size: 29, fill: theme.text, weight: 700, cls: "f3" });
   return frame(theme, W, H, inner, link.label);
@@ -802,7 +835,7 @@ for (const themeName of ["light", "dark"]) {
   const cards = {
     header: await headerCard(theme, themeName),
     about: aboutCard(theme),
-    stack: stackCard(theme),
+    stack: stackCard(theme, themeName),
     stats: statsCard(theme),
     languages: languagesCard(theme),
     streak: streakCard(theme),
@@ -813,7 +846,7 @@ for (const themeName of ["light", "dark"]) {
     cards[`project-${i + 1}`] = projectCard(theme, p, i);
   });
   links.forEach((link) => {
-    cards[`link-${link.key}`] = linkCard(theme, link);
+    cards[`link-${link.key}`] = linkCard(theme, link, themeName);
   });
   for (const [name, card] of Object.entries(cards)) {
     await writeFile(join(cardsDir, `${name}-${themeName}.svg`), await toSvg(card));
