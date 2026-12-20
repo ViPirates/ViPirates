@@ -11,6 +11,7 @@ import sharp from "sharp";
 import subsetFont from "subset-font";
 import * as simpleIcons from "simple-icons";
 import * as legacyIcons from "simple-icons-legacy";
+import { Chess } from "chess.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -22,6 +23,12 @@ const dataPath =
 const hasRealData = existsSync(dataPath);
 const data = hasRealData ? JSON.parse(await readFile(dataPath, "utf8")) : sampleData();
 const sample = !hasRealData;
+
+// Chess game state (visitors play White vs the bot; see profile/chess.mjs).
+const chessStatePath = join(here, "chess.json");
+const chessState = existsSync(chessStatePath)
+  ? JSON.parse(await readFile(chessStatePath, "utf8"))
+  : { fen: new Chess().fen(), history: [], result: null, lastMove: null };
 
 const THEMES = {
   light: {
@@ -54,30 +61,34 @@ function hash7(text) {
   return (h >>> 0).toString(16).padStart(7, "0").slice(0, 7);
 }
 
-// Animation: 20 delay buckets, each with its own keyframes inside a 12s loop,
-// so squares ripple in on every loop: build -> hold -> clear -> rebuild.
-// Resting state (no animation / reduced motion) is the finished card.
+// Animation: everything eases in ONCE and then STAYS (Vi, 2026-12-20:
+// no erase/clear cycle). Resting state = finished card. Only gentle
+// continuous effects remain: skill-logo tilt, header photo flip, snake.
 function animationCss() {
   let css = "";
   for (let b = 0; b < 20; b++) {
-    const start = (b * 0.9).toFixed(1);
-    const inn = (b * 0.9 + 4).toFixed(1);
-    css += `.b${b}{transform-box:fill-box;transform-origin:center;animation:pop${b} 12s ease-in-out infinite}`;
-    css += `@keyframes pop${b}{0%,${start}%{opacity:0;transform:scale(.35)}${inn}%,86%{opacity:1;transform:scale(1)}93%,100%{opacity:0;transform:scale(.6)}}`;
-    css += `.f${b}{animation:fade${b} 12s ease-in-out infinite}`;
-    css += `@keyframes fade${b}{0%,${start}%{opacity:0}${inn}%,86%{opacity:1}93%,100%{opacity:0}}`;
+    const delay = (b * 0.07).toFixed(2);
+    css += `.b${b}{transform-box:fill-box;transform-origin:center;animation:popIn .9s ease ${delay}s both}`;
+    css += `.f${b}{animation:fadeIn .9s ease ${delay}s both}`;
   }
-  css += `.draw{stroke-dasharray:1000;stroke-dashoffset:0;animation:draw 12s ease-in-out infinite}`;
-  css += `@keyframes draw{0%{stroke-dashoffset:1000}22%,86%{stroke-dashoffset:0}93%,100%{stroke-dashoffset:1000}}`;
-  css += `.sweep{animation:sweep 12s ease-in-out infinite}`;
-  css += `@keyframes sweep{0%,18%{transform:translateX(-460px);opacity:0}24%{opacity:.32}42%,100%{transform:translateX(460px);opacity:0}}`;
-  css += `.flip{transform-box:fill-box;transform-origin:center;animation:flip 12s ease-in-out infinite}`;
-  css += `@keyframes flip{0%{opacity:0;transform:scaleY(.1)}7%,86%{opacity:1;transform:scaleY(1)}93%,100%{opacity:0;transform:scaleY(.4)}}`;
-  // Contribution snake: active squares fade as the snake passes (28s loop,
-  // per-square animation-delay set inline from its serpentine position).
-  css += `.eat{transform-box:fill-box;transform-origin:center;animation:eat 28s linear infinite}`;
-  css += `@keyframes eat{0%,1.5%{opacity:1;transform:scale(1)}3%,94%{opacity:.12;transform:scale(.7)}98%,100%{opacity:1;transform:scale(1)}}`;
-  css += `@media (prefers-reduced-motion:reduce){*{animation:none!important}}`;
+  css += `@keyframes popIn{from{opacity:0;transform:scale(.35)}to{opacity:1;transform:scale(1)}}`;
+  css += `@keyframes fadeIn{from{opacity:0}to{opacity:1}}`;
+  css += `.stay{animation:fadeIn .6s ease both}`;
+  css += `.draw{stroke-dasharray:1000;stroke-dashoffset:1000;animation:draw 2.4s ease .2s forwards}`;
+  css += `@keyframes draw{to{stroke-dashoffset:0}}`;
+  css += `.sweep{animation:sweep 2.6s ease .5s both}`;
+  css += `@keyframes sweep{from{transform:translateX(-460px);opacity:0}35%{opacity:.32}to{transform:translateX(460px);opacity:0}}`;
+  // Skill logos: gentle continuous tilt, tiles and labels stay put.
+  css += `.tilt{transform-box:fill-box;transform-origin:center;animation:tilt 3.6s ease-in-out infinite alternate}`;
+  css += `@keyframes tilt{from{transform:rotate(-4deg)}to{transform:rotate(4deg)}}`;
+  // Header photo: periodic gentle flip (turn and return), then stays.
+  css += `.photoFlip{transform-box:fill-box;transform-origin:center;animation:photoFlip 9s ease-in-out infinite}`;
+  css += `@keyframes photoFlip{0%,68%{transform:scaleX(1)}78%{transform:scaleX(0)}88%,100%{transform:scaleX(1)}}`;
+  // Chess board flips in once and stays.
+  css += `.boardFlip{transform-box:fill-box;transform-origin:center;animation:boardFlip 1.4s ease .15s both}`;
+  css += `@keyframes boardFlip{from{opacity:0;transform:scaleY(.08)}60%{opacity:1;transform:scaleY(1.04)}to{opacity:1;transform:scaleY(1)}}`;
+  css += `.piece{font-family:'Segoe UI Symbol','Noto Sans Symbols 2','DejaVu Sans',sans-serif}`;
+  css += `@media (prefers-reduced-motion:reduce){*{animation:none!important;opacity:1!important}}`;
   return css;
 }
 const ANIM_CSS = animationCss();
@@ -268,8 +279,8 @@ async function headerCard(theme, themeName) {
   const levels = await photoLevels(themeName);
   const cell = 7.6, gap = 1.6, pitch = cell + gap;
   const gridSize = 40 * pitch - gap;
-  const px = 48, py = (H - gridSize) / 2;
-  inner += `<rect x="${px - 10}" y="${py - 10}" width="${gridSize + 20}" height="${gridSize + 20}" rx="18" fill="none" stroke="${theme.border}" stroke-width="2"/>`;
+  const px = 44, py = (H - gridSize) / 2;
+  inner += `<g class="photoFlip"><rect x="${px - 10}" y="${py - 10}" width="${gridSize + 20}" height="${gridSize + 20}" rx="18" fill="none" stroke="${theme.border}" stroke-width="2"/>`;
   for (let gy = 0; gy < 40; gy++) {
     for (let gx = 0; gx < 40; gx++) {
       const level = levels[gy * 40 + gx];
@@ -277,6 +288,7 @@ async function headerCard(theme, themeName) {
         bucket(gx + gy, 80), 2);
     }
   }
+  inner += `</g>`;
   // Divider.
   inner += `<line x1="500" y1="56" x2="500" y2="${H - 56}" stroke="${theme.border}" stroke-width="2"/>`;
   // Name in pixel squares over a faint random contribution grid.
@@ -335,7 +347,6 @@ function aboutCard(theme) {
   const W = 1280;
   const rows = (config.about ?? []).slice(0, 4);
   const xLine = 78;
-  // Lay out entries first (messages may wrap to two lines) for card height.
   let y = 158;
   const laidOut = rows.map((row, i) => {
     const msgX = i === 0 ? 468 : 236;
@@ -345,33 +356,57 @@ function aboutCard(theme) {
     y += lines.length * 36 + 20;
     return entry;
   });
-  const H = y - 20 + 36;
+  const H = y - 20 + 44;
   let inner = cardTitle(theme, "ABOUT", W);
   inner += text(44, 104, "$ git log --graph --oneline", { size: 23, fill: theme.secondary, cls: "f1" });
+
+  // Typewriter timing: lines type top -> bottom, path grows with them.
+  const lineStart = [];
+  let clock = 0.5;
+  laidOut.forEach(({ lines }) => {
+    lineStart.push(clock);
+    clock += 0.35 + lines.join(" ").length * 0.028;
+  });
+  const totalTime = clock;
+
+  // Square branch path growing downward in step with the typing.
   if (laidOut.length) {
-    // Branch path built from contribution squares, like the reference.
     const topY = laidOut[0].y - 8, botY = laidOut[laidOut.length - 1].y - 8;
     const shades = [2, 3, 4, 3];
     let si = 0;
+    const steps = Math.max(1, Math.floor((botY - topY) / 17));
     for (let py = topY; py <= botY; py += 17) {
-      inner += square(xLine - 5, py - 5, 10, theme.squares[shades[si % shades.length]],
-        bucket(si, 24), 3);
+      const delay = (0.5 + (si / steps) * (totalTime - 0.7)).toFixed(2);
+      inner += `<rect class="stay" style="animation-delay:${delay}s" x="${xLine - 5}" y="${py - 5}" width="10" height="10" rx="3" fill="${theme.squares[shades[si % shades.length]]}"/>`;
       si++;
     }
   }
+
   laidOut.forEach(({ row, i, msgX, lines, y: entryY }) => {
-    const b = 2 + i * 3;
+    const start = lineStart[i];
+    const dur = Math.max(0.5, lines.join(" ").length * 0.028);
+    // Node pops in when its line starts typing.
     inner += i === 0
-      ? `<rect class="b${b}" x="${xLine - 11}" y="${entryY - 19}" width="22" height="22" rx="5" fill="${theme.card}" stroke="${theme.squares[6]}" stroke-width="4"/>`
-      : `<rect class="b${b}" x="${xLine - 11}" y="${entryY - 19}" width="22" height="22" rx="5" fill="${theme.squares[6]}"/>`;
-    inner += text(118, entryY, hash7(row.message), { size: 24, fill: theme.secondary, cls: `f${b}` });
-    if (i === 0) {
-      inner += text(236, entryY, "(HEAD -> main)", { size: 24, fill: theme.text, weight: 700, cls: `f${b}` });
-    }
+      ? `<rect class="stay" style="animation-delay:${start.toFixed(2)}s" x="${xLine - 11}" y="${entryY - 19}" width="22" height="22" rx="5" fill="${theme.card}" stroke="${theme.squares[6]}" stroke-width="4"/>`
+      : `<rect class="stay" style="animation-delay:${start.toFixed(2)}s" x="${xLine - 11}" y="${entryY - 19}" width="22" height="22" rx="5" fill="${theme.squares[6]}"/>`;
+    // The whole entry is revealed left-to-right by an animated clip rect,
+    // like a typewriter carriage moving across the line.
+    const clipId = `typeClip${i}`;
+    const clipX = 100, clipW = W - 44 - clipX;
+    const clipY = entryY - 30, clipH = lines.length * 36 + 14;
+    inner += `<defs><clipPath id="${clipId}"><rect x="${clipX}" y="${clipY}" width="${clipW}" height="${clipH}">` +
+      `<animate attributeName="width" from="0" to="${clipW}" begin="${start.toFixed(2)}s" dur="${dur.toFixed(2)}s" fill="freeze"/></rect></clipPath></defs>`;
+    let entry = text(118, entryY, hash7(row.message), { size: 24, fill: theme.secondary });
+    if (i === 0) entry += text(236, entryY, "(HEAD -> main)", { size: 24, fill: theme.text, weight: 700 });
     lines.forEach((line, li) => {
-      inner += text(msgX, entryY + li * 36, line, { size: 26, fill: theme.text, cls: `f${b}` });
+      entry += text(msgX, entryY + li * 36, line, { size: 26, fill: theme.text });
     });
-    inner += text(W - 44, entryY, row.date, { size: 22, fill: theme.secondary, anchor: "end", cls: `f${b}` });
+    entry += text(W - 44, entryY, row.date, { size: 22, fill: theme.secondary, anchor: "end" });
+    inner += `<g clip-path="url(#${clipId})">${entry}</g>`;
+    // Blinking block cursor riding the typing edge, gone when line is done.
+    inner += `<rect x="${clipX}" y="${entryY - 22}" width="13" height="26" fill="${theme.squares[6]}" opacity="0">` +
+      `<animate attributeName="x" from="${clipX}" to="${clipX + clipW}" begin="${start.toFixed(2)}s" dur="${dur.toFixed(2)}s" fill="freeze"/>` +
+      `<animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.05;0.92;1" begin="${start.toFixed(2)}s" dur="${dur.toFixed(2)}s" fill="freeze"/></rect>`;
   });
   return frame(theme, W, H, inner, "About — git log");
 }
@@ -548,10 +583,12 @@ function stackCard(theme, themeName = "light") {
       const ty = blockY + row * (tileH + tileGap);
       const b = bucket(tileOrder++, totalTiles);
       // Full square block like the reference: flat offset fill, big logo
-      // centred in the upper part, label under it, flipping in one by one.
-      inner += `<g class="flip" style="animation-delay:${(b * 0.12).toFixed(2)}s">` +
+      // centred in the upper part, label under it; logo tilts gently.
+      // Tile and label ease in once and stay; only the logo tilts gently.
+      inner += `<g class="f${b}">` +
         `<rect x="${x}" y="${ty}" width="${tileW}" height="${tileH}" rx="14" fill="${theme.tile}"/>` +
-        iconSvg(item, x + (tileW - 42) / 2, ty + 14, 42, theme.text, themeName);
+        `<g class="tilt" style="animation-delay:${((tileOrder % 12) * 0.3).toFixed(2)}s">` +
+        iconSvg(item, x + (tileW - 42) / 2, ty + 14, 42, theme.text, themeName) + `</g>`;
       const label = wrapText(item, 11).slice(0, 2);
       const ly = ty + 78 - (label.length - 1) * 9;
       label.forEach((line, li) => {
@@ -564,41 +601,73 @@ function stackCard(theme, themeName = "light") {
   return frame(theme, W, H, inner, "Skills");
 }
 
+// Stats as a trading ticker: symbol, real value, direction arrow and a
+// candlestick-style meter. Values are the real GitHub numbers; the candles
+// are a visual meter scaled from the value, not invented price history.
 function statsCard(theme) {
   const W = 630, H = 360;
-  let inner = cardTitle(theme, "STATS", W, sample);
-  const items = [
-    ["Commits", data.commits], ["PRs", data.pullRequests], ["Issues", data.issues],
-    ["Stars", data.stars], ["Repos", data.repos],
+  let inner = cardTitle(theme, "STATS — TICKER", W, sample);
+  const rows = [
+    ["CMT", "Commits", data.commits], ["PR", "Pull requests", data.pullRequests],
+    ["ISS", "Issues", data.issues], ["STAR", "Stars", data.stars],
+    ["REPO", "Repos", data.repos], ["FLW", "Followers", data.followers],
   ];
-  const baseline = 292, colW = (W - 88) / items.length;
-  items.forEach(([label, value], i) => {
-    const cx = 44 + colW * i + colW / 2;
-    const blocks = value > 0 ? Math.min(10, 1 + Math.floor(Math.log10(value + 1) * 3.2)) : 0;
-    const bw = 46, bh = 15, bgap = 4;
-    if (blocks === 0) {
-      inner += `<rect x="${cx - bw / 2}" y="${baseline - bh}" width="${bw}" height="${bh}" rx="4" fill="none" stroke="${theme.border}" stroke-width="2" stroke-dasharray="5 5"/>`;
+  const up = "#16A34A", flat = theme.secondary;
+  inner += text(44, 96, "SYMBOL", { size: 15, fill: theme.secondary, weight: 700, spacing: 2, cls: "f1" });
+  inner += text(330, 96, "VALUE", { size: 15, fill: theme.secondary, weight: 700, spacing: 2, anchor: "end", cls: "f1" });
+  inner += text(W - 44, 96, "TREND", { size: 15, fill: theme.secondary, weight: 700, spacing: 2, anchor: "end", cls: "f1" });
+  inner += `<line x1="44" y1="108" x2="${W - 44}" y2="108" stroke="${theme.border}" stroke-width="2"/>`;
+  rows.forEach(([symbol, label, rawValue], i) => {
+    const value = rawValue ?? 0;
+    const y = 140 + i * 37;
+    const b = 2 + i * 2;
+    inner += `<rect class="f${b}" x="44" y="${y - 24}" width="74" height="30" rx="7" fill="${theme.tile}"/>`;
+    inner += text(81, y - 3, symbol, { size: 17, fill: theme.text, weight: 700, anchor: "middle", cls: `f${b}` });
+    inner += text(132, y - 3, label, { size: 19, fill: theme.secondary, cls: `f${b}` });
+    inner += text(330, y - 2, String(value), { size: 24, fill: theme.text, weight: 700, anchor: "end", cls: `f${b}` });
+    // Direction: up when the real count is above zero, flat at zero.
+    inner += value > 0
+      ? text(352, y - 3, "▲", { size: 18, fill: up, cls: `f${b}` })
+      : text(352, y - 3, "—", { size: 18, fill: flat, cls: `f${b}` });
+    // Candlestick meter: 7 candles, heights from a deterministic pattern
+    // scaled by the value's magnitude (log scale, capped).
+    const rand = rng("ticker-" + symbol);
+    const scale = value > 0 ? Math.min(1, 0.25 + Math.log10(value + 1) / 3) : 0.08;
+    const baseY = y + 4, maxH = 26;
+    for (let c = 0; c < 7; c++) {
+      const cx = 404 + c * 26;
+      const hgt = Math.max(3, Math.round(maxH * scale * (0.45 + rand() * 0.75)));
+      const rising = c === 6 ? value > 0 : rand() > 0.42;
+      const colour = value === 0 ? theme.squares[2] : rising ? up : "#DC2626";
+      const top = baseY - hgt;
+      inner += `<line class="f${b}" x1="${cx + 6}" y1="${top - 4}" x2="${cx + 6}" y2="${baseY + 3}" stroke="${colour}" stroke-width="2"/>`;
+      inner += `<rect class="f${b}" x="${cx}" y="${top}" width="12" height="${hgt}" rx="2" fill="${colour}"/>`;
     }
-    for (let bIdx = 0; bIdx < blocks; bIdx++) {
-      const y = baseline - (bIdx + 1) * (bh + bgap) + bgap;
-      const level = Math.min(6, 2 + Math.floor((bIdx / Math.max(1, blocks)) * 5));
-      inner += `<rect class="b${bucket(i * 3 + bIdx, 40)}" x="${cx - bw / 2}" y="${y}" width="${bw}" height="${bh}" rx="4" fill="${theme.squares[level]}"/>`;
+    if (i < rows.length - 1) {
+      inner += `<line x1="44" y1="${y + 12}" x2="${W - 44}" y2="${y + 12}" stroke="${theme.border}" stroke-width="1"/>`;
     }
-    const topY = baseline - blocks * (bh + bgap) - 14;
-    inner += text(cx, Math.max(104, topY), String(value ?? 0),
-      { size: 30, fill: theme.text, weight: 700, anchor: "middle", cls: `f${4 + i * 2}` });
-    inner += text(cx, baseline + 34, label, { size: 20, fill: theme.secondary, anchor: "middle", cls: "f2" });
   });
-  inner += `<line x1="44" y1="${baseline + 2}" x2="${W - 44}" y2="${baseline + 2}" stroke="${theme.border}" stroke-width="2"/>`;
-  return frame(theme, W, H, inner, "GitHub stats");
+  return frame(theme, W, H, inner, "GitHub stats ticker");
 }
 
-function languagesCard(theme) {
+// Language squares in each language's real brand/skill colour.
+const LANGUAGE_COLORS = {
+  "C#": "#68217A", "JavaScript": "#E8C90E", "TypeScript": "#3178C6",
+  "SQL": "#336791", "HTML": "#E34F26", "CSS": "#1572B6", "Python": "#3776AB",
+  "Java": "#ED8B00", "C++": "#00599C", "C": "#A8B9CC", "Go": "#00ADD8",
+  "Rust": "#DEA584", "PHP": "#777BB4", "Ruby": "#CC342D", "Swift": "#F05138",
+  "Kotlin": "#7F52FF", "Shell": "#89E051", "Dockerfile": "#2496ED",
+  "Vue": "#42B883", "Angular": "#DD0031", "SCSS": "#CD6799", "Less": "#1D365D",
+};
+function languageColor(name, themeName) {
+  return LANGUAGE_COLORS[name] ?? brandColor(name, themeName);
+}
+
+function languagesCard(theme, themeName = "light") {
   const W = 630, H = 360;
   let inner = cardTitle(theme, "LANGUAGES", W, sample);
   const langs = (data.languages ?? []).filter((l) => l.percent > 0).slice(0, 5);
   const total = langs.reduce((a, l) => a + l.percent, 0);
-  const shades = [6, 4, 3, 2, 1];
   const cell = 22, gap = 4, pitch = cell + gap, gx0 = 44, gy0 = 88;
   const assignments = [];
   if (total > 0) {
@@ -614,8 +683,8 @@ function languagesCard(theme) {
   for (let idx = 0; idx < 100; idx++) {
     const gx = idx % 10, gy = Math.floor(idx / 10);
     const li = assignments[idx];
-    const fill = li === undefined ? theme.squares[0] : theme.squares[shades[li]];
-    inner += square(gx0 + gx * pitch, gy0 + gy * pitch, cell, fill, bucket(idx, 100), 5);
+    const fill = li === undefined ? theme.squares[0] : languageColor(langs[li].name, themeName);
+    inner += `<rect class="b${bucket(idx, 100)}" x="${gx0 + gx * pitch}" y="${gy0 + gy * pitch}" width="${cell}" height="${cell}" rx="5" fill="${fill}" stroke="${theme.border}" stroke-width="1"/>`;
   }
   const legendX = gx0 + 10 * pitch + 34;
   if (langs.length === 0) {
@@ -626,7 +695,7 @@ function languagesCard(theme) {
   } else {
     langs.forEach((lang, li) => {
       const y = 122 + li * 46;
-      inner += square(legendX, y - 18, 20, theme.squares[shades[li]], 4 + li * 2, 5);
+      inner += `<rect class="b${4 + li * 2}" x="${legendX}" y="${y - 18}" width="20" height="20" rx="5" fill="${languageColor(lang.name, themeName)}" stroke="${theme.border}" stroke-width="1"/>`;
       inner += text(legendX + 34, y, lang.name, { size: 23, fill: theme.text, cls: `f${4 + li * 2}` });
       inner += text(W - 44, y, `${lang.percent}%`,
         { size: 23, fill: theme.secondary, anchor: "end", cls: `f${4 + li * 2}` });
@@ -662,41 +731,89 @@ function streakCard(theme) {
       if (!day || day.count === 0) {
         inner += square(x, y, cell, theme.squares[0], bucket(wi, 53), 3);
       } else {
-        // Active square: eaten (fades) when the snake reaches it.
-        const order = di % 2 === 0 ? di * 53 + wi : di * 53 + (52 - wi);
-        const delay = ((order / (53 * 7)) * 28).toFixed(2);
+        // Active squares ease in once and stay; the snake game plays over them.
         let fill;
         if (longestDates.has(day.date)) { fill = theme.squares[6]; longestOrder++; }
         else {
           const level = 2 + Math.min(3, Math.floor((day.count / maxCount) * 4));
           fill = theme.squares[level];
         }
-        inner += `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="3" fill="${fill}" class="eat" style="animation-delay:${delay}s"/>`;
+        inner += square(x, y, cell, fill, bucket(wi, 53), 3);
       }
     }
   });
   monthLabels.forEach(([x, label]) => {
     inner += text(x, y0 - 16, label, { size: 16, fill: theme.secondary, cls: "f1" });
   });
-  // Black snake (theme text colour, so white on the dark card) travelling a
-  // serpentine path over the grid and eating the active squares.
+  // Auto-playing snake game over the grid (Vi, 2026-12-20): food points
+  // appear, the snake steers to eat them, grows with each point, and at
+  // max length the game auto-restarts. Black on light, white on dark.
   {
+    const DUR = 24; // seconds per game loop
     const cx = (wi) => x0 + wi * pitch + cell / 2;
     const cy = (di) => y0 + di * pitch + cell / 2;
-    let path = `M ${cx(0)} ${cy(0)}`;
-    for (let di = 0; di < 7; di++) {
-      path += ` L ${cx(di % 2 === 0 ? 52 : 0)} ${cy(di)}`;
-      if (di < 6) path += ` L ${cx(di % 2 === 0 ? 52 : 0)} ${cy(di + 1)}`;
+    // Route with turns; food sits at the marked waypoints.
+    const route = [
+      [0, 3], [10, 3], [10, 1], [22, 1], [22, 5], [34, 5],
+      [34, 2], [46, 2], [46, 4], [52, 4],
+    ];
+    const foodAt = [1, 3, 5, 7]; // route indices where food waits
+    const pts = route.map(([wi, di]) => [cx(wi), cy(di)]);
+    const segLen = [];
+    let totalLen = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const len = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      segLen.push(len); totalLen += len;
     }
-    const segments = 10;
-    for (let s = segments - 1; s >= 0; s--) {
-      const size = s === 0 ? 19 : Math.max(9, 16 - s);
-      const opacity = s === 0 ? 1 : (1 - s * 0.07).toFixed(2);
-      const eye = s === 0
-        ? `<circle cx="4" cy="-4" r="2.6" fill="${theme.card}"/>` : "";
-      inner += `<g opacity="${opacity}"><rect x="${-size / 2}" y="${-size / 2}" width="${size}" height="${size}" rx="5" fill="${theme.text}" stroke="${theme.card}" stroke-width="2"/>${eye}` +
-        `<animateMotion dur="28s" begin="${(-s * 0.24).toFixed(2)}s" repeatCount="indefinite" rotate="auto" path="${path}"/></g>`;
+    const timeAt = (routeIdx) => {
+      let acc = 0;
+      for (let i = 0; i < routeIdx; i++) acc += segLen[i];
+      return (acc / totalLen) * DUR * 0.94; // last 6% is the reset pause
+    };
+    const eatTimes = foodAt.map(timeAt);
+    const path = "M " + pts.map(([x, y]) => `${x} ${y}`).join(" L ");
+    // Per-food and per-segment keyframes for this loop.
+    let css = "";
+    eatTimes.forEach((t, fi) => {
+      const appear = fi === 0 ? 0 : (eatTimes[fi - 1] / DUR) * 100 + 1.5;
+      const eaten = (t / DUR) * 100;
+      css += `@keyframes food${fi}{0%,${appear.toFixed(1)}%{opacity:${fi === 0 ? 1 : 0};transform:scale(${fi === 0 ? 1 : 0.3})}` +
+        `${(appear + 2).toFixed(1)}%,${eaten.toFixed(1)}%{opacity:1;transform:scale(1)}` +
+        `${(eaten + 1.2).toFixed(1)}%,96%{opacity:0;transform:scale(0.3)}98%,100%{opacity:${fi === 0 ? 1 : 0};transform:scale(${fi === 0 ? 1 : 0.3})}}`;
+      css += `.food${fi}{transform-box:fill-box;transform-origin:center;animation:food${fi} ${DUR}s linear infinite}`;
+    });
+    const START_SEGMENTS = 5, GROW_PER_FOOD = 3;
+    const MAX_SEGMENTS = START_SEGMENTS + GROW_PER_FOOD * eatTimes.length;
+    for (let seg = START_SEGMENTS; seg < MAX_SEGMENTS; seg++) {
+      const foodIdx = Math.floor((seg - START_SEGMENTS) / GROW_PER_FOOD);
+      const born = (eatTimes[foodIdx] / DUR) * 100;
+      const segOpacity = Math.max(0.45, 1 - seg * 0.035).toFixed(2);
+      css += `@keyframes grow${seg}{0%,${born.toFixed(1)}%{opacity:0}${(born + 1.5).toFixed(1)}%,94%{opacity:${segOpacity}}97%,100%{opacity:0}}`;
+      css += `.grow${seg}{animation:grow${seg} ${DUR}s linear infinite}`;
     }
+    css += `@keyframes snakeReset{0%,94%{opacity:1}97%,99%{opacity:0}100%{opacity:1}}`;
+    css += `.snakeGame{animation:snakeReset ${DUR}s linear infinite}`;
+    inner += `<style>${css}</style>`;
+    // Food points: ringed dots in the snake colour, clearly visible.
+    foodAt.forEach((routeIdx, fi) => {
+      const [fx, fy] = pts[routeIdx];
+      inner += `<g class="food${fi}"><circle cx="${fx}" cy="${fy}" r="8.5" fill="${theme.text}" stroke="${theme.card}" stroke-width="2.5"/>` +
+        `<circle cx="${fx}" cy="${fy}" r="3" fill="${theme.card}"/></g>`;
+    });
+    // Snake: head + body segments trailing along the same path. Motion is
+    // paced to the route and finishes at 94% of the loop, then resets.
+    inner += `<g class="snakeGame">`;
+    for (let seg = MAX_SEGMENTS - 1; seg >= 0; seg--) {
+      const size = seg === 0 ? 20 : Math.max(9, 17 - seg * 0.55);
+      const opacity = seg === 0 ? 1 : Math.max(0.45, 1 - seg * 0.035).toFixed(2);
+      const eye = seg === 0
+        ? `<circle cx="4.5" cy="-4.5" r="2.8" fill="${theme.card}"/><circle cx="4.5" cy="4.5" r="2.8" fill="${theme.card}"/>` : "";
+      const growCls = seg >= START_SEGMENTS ? ` class="grow${seg}"` : "";
+      inner += `<g${growCls} opacity="${opacity}"><rect x="${(-size / 2).toFixed(1)}" y="${(-size / 2).toFixed(1)}" width="${size.toFixed(1)}" height="${size.toFixed(1)}" rx="5" fill="${theme.text}" stroke="${theme.card}" stroke-width="2"/>${eye}` +
+        `<animateMotion dur="${DUR}s" begin="${(-seg * 0.22).toFixed(2)}s" repeatCount="indefinite" rotate="auto" ` +
+        `keyPoints="0;1;1" keyTimes="0;0.94;1" calcMode="linear" path="${path}"/></g>`;
+    }
+    inner += `</g>`;
   }
   // Legend.
   const legendY = y0 + 7 * pitch + 26;
@@ -708,6 +825,7 @@ function streakCard(theme) {
   if (longest.length > 0) {
     inner += text(x0 + 240, legendY + 13, "■ longest streak", { size: 16, fill: theme.secondary, cls: "f4" });
   }
+  inner += text(x0 + 470, legendY + 13, "● snake eats points, grows, restarts", { size: 16, fill: theme.secondary, cls: "f4" });
   // Side numbers.
   const sx = 940;
   inner += `<line x1="908" y1="92" x2="908" y2="${H - 44}" stroke="${theme.border}" stroke-width="2"/>`;
@@ -726,6 +844,106 @@ function streakCard(theme) {
   return frame(theme, W, H, inner, "Contribution streak");
 }
 
+
+// Chess card: real playable game, visitors are White vs the bot (Black).
+// State lives in profile/chess.json; moves arrive as GitHub issues
+// (see profile/chess.mjs and .github/workflows/chess.yml).
+const PIECE_GLYPHS = {
+  wk: "♔", wq: "♕", wr: "♖", wb: "♗", wn: "♘", wp: "♙",
+  bk: "♚", bq: "♛", br: "♜", bb: "♝", bn: "♞", bp: "♟",
+};
+function chessGame() {
+  const game = new Chess();
+  try { game.load(chessState.fen); } catch { /* keep starting position */ }
+  return game;
+}
+function chessStatus(game) {
+  if (game.isCheckmate()) return game.turn() === "w" ? "Checkmate — bot wins" : "Checkmate — visitors win";
+  if (game.isDraw()) return "Draw";
+  if (game.isStalemate()) return "Stalemate — draw";
+  const side = game.turn() === "w" ? "Visitors to move (White)" : "Bot to move (Black)";
+  return game.inCheck() ? side + " — check" : side;
+}
+function capturedPieces(game) {
+  const start = { p: 8, n: 2, b: 2, r: 2, q: 1 };
+  const now = { w: { p: 0, n: 0, b: 0, r: 0, q: 0 }, b: { p: 0, n: 0, b: 0, r: 0, q: 0 } };
+  game.board().flat().forEach((sq) => {
+    if (sq && now[sq.color][sq.type] !== undefined) now[sq.color][sq.type]++;
+  });
+  const taken = (colour) => ["q", "r", "b", "n", "p"]
+    .map((t) => PIECE_GLYPHS[colour + t].repeat(Math.max(0, start[t] - now[colour][t])))
+    .join("");
+  return { byWhite: taken("b"), byBlack: taken("w") };
+}
+
+function chessCard(theme) {
+  const W = 1280, H = 592;
+  let inner = cardTitle(theme, "CHESS — PLAY VS BOT", W);
+  const game = chessGame();
+  const board = game.board();
+  const cell = 56, bx = 44, by = 92, boardSize = cell * 8;
+  const last = chessState.lastMove ?? {};
+  let boardSvg = "";
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const sqName = "abcdefgh"[c] + (8 - r);
+      const lightSq = (r + c) % 2 === 0;
+      boardSvg += `<rect x="${bx + c * cell}" y="${by + r * cell}" width="${cell}" height="${cell}" fill="${lightSq ? theme.squares[0] : theme.squares[3]}"/>`;
+      if (sqName === last.from || sqName === last.to) {
+        boardSvg += `<rect x="${bx + c * cell + 2}" y="${by + r * cell + 2}" width="${cell - 4}" height="${cell - 4}" rx="8" fill="none" stroke="${theme.squares[6]}" stroke-width="4"/>`;
+      }
+      const piece = board[r][c];
+      if (piece) {
+        boardSvg += `<text class="piece" x="${bx + c * cell + cell / 2}" y="${by + r * cell + cell / 2 + 17}" font-size="42" text-anchor="middle" fill="${theme.text}">${PIECE_GLYPHS[piece.color + piece.type]}</text>`;
+      }
+      if (c === 0) boardSvg += text(bx + 5, by + r * cell + 16, String(8 - r), { size: 13, fill: lightSq ? theme.secondary : theme.card });
+      if (r === 7) boardSvg += text(bx + c * cell + cell - 14, by + boardSize - 6, "abcdefgh"[c], { size: 13, fill: lightSq ? theme.secondary : theme.card });
+    }
+  }
+  boardSvg += `<rect x="${bx}" y="${by}" width="${boardSize}" height="${boardSize}" rx="10" fill="none" stroke="${theme.border}" stroke-width="2"/>`;
+  inner += `<g class="boardFlip">${boardSvg}</g>`;
+
+  // Side panel: status, captured pieces, recent moves, how to play.
+  const sx = bx + boardSize + 48;
+  inner += text(sx, by + 34, chessStatus(game), { size: 27, fill: theme.text, weight: 700, cls: "f3" });
+  const captured = capturedPieces(game);
+  inner += text(sx, by + 84, "Captured by visitors", { size: 17, fill: theme.secondary, weight: 700, spacing: 2, cls: "f4" });
+  inner += `<text class="piece f4" x="${sx}" y="${by + 122}" font-size="34" fill="${theme.text}">${esc(captured.byWhite || "—")}</text>`;
+  inner += text(sx, by + 166, "Captured by bot", { size: 17, fill: theme.secondary, weight: 700, spacing: 2, cls: "f5" });
+  inner += `<text class="piece f5" x="${sx}" y="${by + 204}" font-size="34" fill="${theme.text}">${esc(captured.byBlack || "—")}</text>`;
+  const history = chessState.history ?? [];
+  inner += text(sx, by + 252, "Recent moves", { size: 17, fill: theme.secondary, weight: 700, spacing: 2, cls: "f6" });
+  const recent = [];
+  for (let i = Math.max(0, history.length - 6); i < history.length; i++) {
+    recent.push(`${Math.floor(i / 2) + 1}${i % 2 ? "…" : "."} ${history[i]}`);
+  }
+  inner += text(sx, by + 288, recent.length ? recent.join("   ") : "No moves yet — visitors start.", { size: 21, fill: theme.text, cls: "f6" });
+  inner += text(sx, by + 348, "How to play: pick a move from the", { size: 21, fill: theme.secondary, cls: "f7" });
+  inner += text(sx, by + 380, "links under this card, then submit", { size: 21, fill: theme.secondary, cls: "f7" });
+  inner += text(sx, by + 412, "the issue. The bot replies and the", { size: 21, fill: theme.secondary, cls: "f7" });
+  inner += text(sx, by + 444, "board updates automatically.", { size: 21, fill: theme.secondary, cls: "f7" });
+  return frame(theme, W, H, inner, "Chess — play vs bot");
+}
+
+function chessMoveLinks() {
+  const game = chessGame();
+  const base = `https://github.com/${config.username}/${config.username}/issues/new?title=`;
+  if (game.isGameOver()) {
+    return `Game over — [start a new game](${base}${encodeURIComponent("chess: new")})`;
+  }
+  if (game.turn() !== "w") return "Bot is thinking… refresh in a minute.";
+  const moves = game.moves({ verbose: true });
+  const seen = new Set();
+  const links = [];
+  for (const m of moves) {
+    const lan = m.from + m.to + (m.promotion ?? "");
+    if (seen.has(lan)) continue;
+    seen.add(lan);
+    links.push(`[${m.san}](${base}${encodeURIComponent("chess: " + lan)})`);
+  }
+  return "**Your move:** " + links.join(" · ");
+}
+
 function projectsHeadingCard(theme) {
   const W = 1280, H = 128;
   let inner = text(44, 80, "PROJECTS", { size: 40, fill: theme.text, weight: 700, spacing: 6, cls: "f1" });
@@ -741,22 +959,22 @@ function projectCard(theme, project, index) {
   const W = 630, H = 230;
   const dashed = project.placeholder ? ` stroke-dasharray="8 8"` : "";
   let inner = `<rect x="1" y="1" width="${W - 2}" height="${H - 2}" rx="24" fill="${theme.card}" stroke="${theme.border}" stroke-width="2"${dashed}/>`;
-  inner += text(40, 66, project.name, { size: 32, fill: theme.text, weight: 700, cls: `f${2 + index}` });
+  inner += text(44, 66, project.name, { size: 32, fill: theme.text, weight: 700, cls: `f${2 + index}` });
   if (project.placeholder) {
-    inner += text(W - 40, 66, "COMING SOON", { size: 16, fill: theme.secondary, weight: 700, spacing: 3, anchor: "end", cls: "f4" });
+    inner += text(W - 44, 66, "COMING SOON", { size: 16, fill: theme.secondary, weight: 700, spacing: 3, anchor: "end", cls: "f4" });
   }
   wrapText(project.description, 38).slice(0, 2).forEach((line, li) => {
-    inner += text(40, 112 + li * 34, line, { size: 23, fill: theme.secondary, cls: `f${4 + index}` });
+    inner += text(44, 112 + li * 34, line, { size: 23, fill: theme.secondary, cls: `f${4 + index}` });
   });
   const metaY = H - 38;
   if (project.language) {
-    inner += `<circle class="b${6 + index}" cx="50" cy="${metaY - 8}" r="9" fill="${theme.squares[6]}"/>`;
-    inner += text(70, metaY, project.language, { size: 21, fill: theme.text, cls: `f${6 + index}` });
+    inner += `<circle class="b${6 + index}" cx="54" cy="${metaY - 8}" r="9" fill="${theme.squares[6]}"/>`;
+    inner += text(74, metaY, project.language, { size: 21, fill: theme.text, cls: `f${6 + index}` });
   } else {
-    inner += text(40, metaY, "In progress", { size: 20, fill: theme.secondary, cls: `f${6 + index}` });
+    inner += text(44, metaY, "In progress", { size: 20, fill: theme.secondary, cls: `f${6 + index}` });
   }
   const tags = (project.tags ?? []).slice(0, 3);
-  let tagX = W - 40;
+  let tagX = W - 44;
   if (tags.length === 0) {
     inner += text(tagX, metaY, "Details soon", { size: 20, fill: theme.secondary, anchor: "end", cls: `f${7 + index}` });
   } else {
@@ -791,12 +1009,12 @@ function linkCard(theme, link, themeName = "light") {
   const W = 300, H = 100;
   let inner = "";
   if (link.key === "email") {
-    inner += `<g class="f2"><rect x="34" y="30" width="48" height="38" rx="7" fill="none" stroke="${theme.text}" stroke-width="4"/>` +
-      `<path d="M38 36 L58 54 L78 36" fill="none" stroke="${theme.text}" stroke-width="4" stroke-linecap="round"/></g>`;
+    inner += `<g class="f2"><rect x="44" y="30" width="48" height="38" rx="7" fill="none" stroke="${theme.text}" stroke-width="4"/>` +
+      `<path d="M48 36 L68 54 L88 36" fill="none" stroke="${theme.text}" stroke-width="4" stroke-linecap="round"/></g>`;
   } else {
-    inner += `<g class="f2">${iconSvg(link.iconName, 36, 28, 44, theme.text, themeName)}</g>`;
+    inner += `<g class="f2">${iconSvg(link.iconName, 44, 28, 44, theme.text, themeName)}</g>`;
   }
-  inner += text(102, 62, link.label, { size: 29, fill: theme.text, weight: 700, cls: "f3" });
+  inner += text(110, 62, link.label, { size: 29, fill: theme.text, weight: 700, cls: "f3" });
   return frame(theme, W, H, inner, link.label);
 }
 
@@ -845,7 +1063,7 @@ function picture(name, alt, width, href = "") {
 }
 
 function buildReadme(links) {
-  const projects = (config.projects ?? []).slice(0, 4);
+  const projects = (config.projects ?? []).slice(0, 2);
   const lines = [];
   lines.push(picture("header", `${config.name} — ${config.role}`, "100%"));
   lines.push("");
@@ -856,6 +1074,10 @@ function buildReadme(links) {
   lines.push(`${picture("stats", "GitHub stats", "49%")} ${picture("languages", "Languages", "49%")}`);
   lines.push("");
   lines.push(picture("streak", "Contribution streak", "100%"));
+  lines.push("");
+  lines.push(picture("chess", "Chess — play vs bot", "100%"));
+  lines.push("");
+  lines.push(chessMoveLinks());
   lines.push("");
   lines.push(picture("projects-heading", "Projects", "100%"));
   lines.push("");
@@ -875,7 +1097,7 @@ function buildReadme(links) {
 }
 
 function buildPreview(links) {
-  const projects = (config.projects ?? []).slice(0, 4);
+  const projects = (config.projects ?? []).slice(0, 2);
   const section = (mode) => {
     const img = (name, alt, cls = "") =>
       `<img class="${cls}" src="profile/cards/${name}-${mode}.svg" alt="${esc(alt)}">`;
@@ -884,7 +1106,7 @@ function buildPreview(links) {
     return `<section class="${mode}"><h2>${mode === "light" ? "Light mode (primary)" : "Dark mode"}</h2>` +
       img("header", "Header") + img("about", "About") + img("stack", "Skills") +
       `<div class="row">${img("stats", "Stats", "half")}${img("languages", "Languages", "half")}</div>` +
-      img("streak", "Streak") + img("projects-heading", "Projects") +
+      img("streak", "Streak") + img("chess", "Chess") + img("projects-heading", "Projects") +
       `<div class="row">${projectImgs}</div>` +
       `<div class="row links">${linkImgs}</div>` +
       img("footer", "Footer") + `</section>`;
@@ -928,12 +1150,13 @@ for (const themeName of ["light", "dark"]) {
     about: aboutCard(theme),
     stack: stackCard(theme, themeName),
     stats: statsCard(theme),
-    languages: languagesCard(theme),
+    languages: languagesCard(theme, themeName),
+    chess: chessCard(theme),
     streak: streakCard(theme),
     "projects-heading": projectsHeadingCard(theme),
     footer: footerCard(theme),
   };
-  (config.projects ?? []).slice(0, 4).forEach((p, i) => {
+  (config.projects ?? []).slice(0, 2).forEach((p, i) => {
     cards[`project-${i + 1}`] = projectCard(theme, p, i);
   });
   links.forEach((link) => {
