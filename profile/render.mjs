@@ -78,13 +78,20 @@ function animationCss() {
   css += `@keyframes draw{to{stroke-dashoffset:0}}`;
   css += `.sweep{animation:sweep 2.6s ease .5s both}`;
   css += `@keyframes sweep{from{transform:translateX(-460px);opacity:0}35%{opacity:.32}to{transform:translateX(460px);opacity:0}}`;
-  // Skill logos: gentle continuous tilt, tiles and labels stay put.
+  // Skill logos: gentle tilt, plus a periodic 360 flip staggered across
+  // tiles (visible on GitHub, where :hover inside a README <img> cannot
+  // fire) and a true hover 360 flip when the SVG is opened directly.
   css += `.tilt{transform-box:fill-box;transform-origin:center;animation:tilt 3.6s ease-in-out infinite alternate}`;
   css += `@keyframes tilt{from{transform:rotate(-4deg)}to{transform:rotate(4deg)}}`;
-  // Header photo: periodic gentle flip (turn and return), then stays.
+  css += `.logoFlip{transform-box:fill-box;transform-origin:center;animation:logoFlip 12s ease-in-out infinite}`;
+  css += `@keyframes logoFlip{0%,6%{transform:scaleX(1)}9%{transform:scaleX(0)}12%{transform:scaleX(-1)}15%{transform:scaleX(0)}18%,100%{transform:scaleX(1)}}`;
+  css += `.tile:hover .logoFlip{animation:hoverFlip .8s ease-in-out}`;
+  css += `@keyframes hoverFlip{0%{transform:scaleX(1) scale(1)}25%{transform:scaleX(0) scale(1.18)}50%{transform:scaleX(-1) scale(1.18)}75%{transform:scaleX(0) scale(1.18)}100%{transform:scaleX(1) scale(1)}}`;
+  // Header photo: periodic gentle flip exactly as before (Vi: front
+  // effects stay; clicking the photo opens CHESS.md with the board).
   css += `.photoFlip{transform-box:fill-box;transform-origin:center;animation:photoFlip 9s ease-in-out infinite}`;
   css += `@keyframes photoFlip{0%,68%{transform:scaleX(1)}78%{transform:scaleX(0)}88%,100%{transform:scaleX(1)}}`;
-  // Chess board flips in once and stays.
+  // Chess board flips in once on CHESS.md and stays.
   css += `.boardFlip{transform-box:fill-box;transform-origin:center;animation:boardFlip 1.4s ease .15s both}`;
   css += `@keyframes boardFlip{from{opacity:0;transform:scaleY(.08)}60%{opacity:1;transform:scaleY(1.04)}to{opacity:1;transform:scaleY(1)}}`;
   css += `.piece{font-family:'Segoe UI Symbol','Noto Sans Symbols 2','DejaVu Sans',sans-serif}`;
@@ -585,10 +592,11 @@ function stackCard(theme, themeName = "light") {
       // Full square block like the reference: flat offset fill, big logo
       // centred in the upper part, label under it; logo tilts gently.
       // Tile and label ease in once and stay; only the logo tilts gently.
-      inner += `<g class="f${b}">` +
+      inner += `<g class="tile f${b}">` +
         `<rect x="${x}" y="${ty}" width="${tileW}" height="${tileH}" rx="14" fill="${theme.tile}"/>` +
+        `<g class="logoFlip" style="animation-delay:${((tileOrder % 24) * 0.5).toFixed(2)}s">` +
         `<g class="tilt" style="animation-delay:${((tileOrder % 12) * 0.3).toFixed(2)}s">` +
-        iconSvg(item, x + (tileW - 42) / 2, ty + 14, 42, theme.text, themeName) + `</g>`;
+        iconSvg(item, x + (tileW - 42) / 2, ty + 14, 42, theme.text, themeName) + `</g></g>`;
       const label = wrapText(item, 11).slice(0, 2);
       const ly = ty + 78 - (label.length - 1) * 9;
       label.forEach((line, li) => {
@@ -810,7 +818,10 @@ function streakCard(theme) {
         ? `<circle cx="4.5" cy="-4.5" r="2.8" fill="${theme.card}"/><circle cx="4.5" cy="4.5" r="2.8" fill="${theme.card}"/>` : "";
       const growCls = seg >= START_SEGMENTS ? ` class="grow${seg}"` : "";
       inner += `<g${growCls} opacity="${opacity}"><rect x="${(-size / 2).toFixed(1)}" y="${(-size / 2).toFixed(1)}" width="${size.toFixed(1)}" height="${size.toFixed(1)}" rx="5" fill="${theme.text}" stroke="${theme.card}" stroke-width="2"/>${eye}` +
-        `<animateMotion dur="${DUR}s" begin="${(-seg * 0.22).toFixed(2)}s" repeatCount="indefinite" rotate="auto" ` +
+        // Head leads: segment phase = head phase - seg*0.22s/DUR (behind
+        // along the path). begin=-(DUR-seg*0.22) gives exactly that; a
+        // plain -seg*0.22 would put the body AHEAD of the mouth.
+        `<animateMotion dur="${DUR}s" begin="${seg === 0 ? "0s" : (-(DUR - seg * 0.22)).toFixed(2) + "s"}" repeatCount="indefinite" rotate="auto" ` +
         `keyPoints="0;1;1" keyTimes="0;0.94;1" calcMode="linear" path="${path}"/></g>`;
     }
     inner += `</g>`;
@@ -876,13 +887,22 @@ function capturedPieces(game) {
   return { byWhite: taken("b"), byBlack: taken("w") };
 }
 
-function chessCard(theme) {
-  const W = 1280, H = 592;
+// Chess board on the BACK of the header flip card (Vi, 2026-12-20:
+// not a separate section). Green dots = legal destination squares for
+// White pieces that can move now; move links under the header are
+// grouped by piece so a visitor picks a piece, then its move.
+function chessBoardInner(theme, W, H) {
   let inner = cardTitle(theme, "CHESS — PLAY VS BOT", W);
   const game = chessGame();
   const board = game.board();
-  const cell = 56, bx = 44, by = 92, boardSize = cell * 8;
+  const cell = 50, bx = 44, by = 104, boardSize = cell * 8;
   const last = chessState.lastMove ?? {};
+  const destinations = new Map(); // square -> isCapture
+  if (!game.isGameOver() && game.turn() === "w") {
+    for (const m of game.moves({ verbose: true })) {
+      destinations.set(m.to, destinations.get(m.to) || Boolean(m.captured));
+    }
+  }
   let boardSvg = "";
   for (let r = 0; r < 8; r++) {
     for (let c = 0; c < 8; c++) {
@@ -894,54 +914,85 @@ function chessCard(theme) {
       }
       const piece = board[r][c];
       if (piece) {
-        boardSvg += `<text class="piece" x="${bx + c * cell + cell / 2}" y="${by + r * cell + cell / 2 + 17}" font-size="42" text-anchor="middle" fill="${theme.text}">${PIECE_GLYPHS[piece.color + piece.type]}</text>`;
+        boardSvg += `<text class="piece" x="${bx + c * cell + cell / 2}" y="${by + r * cell + cell / 2 + 15}" font-size="38" text-anchor="middle" fill="${theme.text}">${PIECE_GLYPHS[piece.color + piece.type]}</text>`;
       }
-      if (c === 0) boardSvg += text(bx + 5, by + r * cell + 16, String(8 - r), { size: 13, fill: lightSq ? theme.secondary : theme.card });
-      if (r === 7) boardSvg += text(bx + c * cell + cell - 14, by + boardSize - 6, "abcdefgh"[c], { size: 13, fill: lightSq ? theme.secondary : theme.card });
+      if (destinations.has(sqName)) {
+        const cxp = bx + c * cell + cell / 2, cyp = by + r * cell + cell / 2;
+        boardSvg += destinations.get(sqName)
+          ? `<circle cx="${cxp}" cy="${cyp}" r="20" fill="none" stroke="#16A34A" stroke-width="5" opacity="0.9"/>`
+          : `<circle cx="${cxp}" cy="${cyp}" r="8" fill="#16A34A" opacity="0.9"/>`;
+      }
+      if (c === 0) boardSvg += text(bx + 5, by + r * cell + 15, String(8 - r), { size: 12, fill: lightSq ? theme.secondary : theme.card });
+      if (r === 7) boardSvg += text(bx + c * cell + cell - 13, by + boardSize - 5, "abcdefgh"[c], { size: 12, fill: lightSq ? theme.secondary : theme.card });
     }
   }
   boardSvg += `<rect x="${bx}" y="${by}" width="${boardSize}" height="${boardSize}" rx="10" fill="none" stroke="${theme.border}" stroke-width="2"/>`;
-  inner += `<g class="boardFlip">${boardSvg}</g>`;
+  inner += boardSvg;
 
-  // Side panel: status, captured pieces, recent moves, how to play.
   const sx = bx + boardSize + 48;
-  inner += text(sx, by + 34, chessStatus(game), { size: 27, fill: theme.text, weight: 700, cls: "f3" });
+  inner += text(sx, by + 30, chessStatus(game), { size: 29, fill: theme.text, weight: 700 });
   const captured = capturedPieces(game);
-  inner += text(sx, by + 84, "Captured by visitors", { size: 17, fill: theme.secondary, weight: 700, spacing: 2, cls: "f4" });
-  inner += `<text class="piece f4" x="${sx}" y="${by + 122}" font-size="34" fill="${theme.text}">${esc(captured.byWhite || "—")}</text>`;
-  inner += text(sx, by + 166, "Captured by bot", { size: 17, fill: theme.secondary, weight: 700, spacing: 2, cls: "f5" });
-  inner += `<text class="piece f5" x="${sx}" y="${by + 204}" font-size="34" fill="${theme.text}">${esc(captured.byBlack || "—")}</text>`;
+  inner += text(sx, by + 76, "Captured by visitors", { size: 16, fill: theme.secondary, weight: 700, spacing: 2 });
+  inner += `<text class="piece" x="${sx}" y="${by + 112}" font-size="32" fill="${theme.text}">${esc(captured.byWhite || "—")}</text>`;
+  inner += text(sx, by + 152, "Captured by bot", { size: 16, fill: theme.secondary, weight: 700, spacing: 2 });
+  inner += `<text class="piece" x="${sx}" y="${by + 188}" font-size="32" fill="${theme.text}">${esc(captured.byBlack || "—")}</text>`;
   const history = chessState.history ?? [];
-  inner += text(sx, by + 252, "Recent moves", { size: 17, fill: theme.secondary, weight: 700, spacing: 2, cls: "f6" });
+  inner += text(sx, by + 232, "Recent moves", { size: 16, fill: theme.secondary, weight: 700, spacing: 2 });
   const recent = [];
   for (let i = Math.max(0, history.length - 6); i < history.length; i++) {
     recent.push(`${Math.floor(i / 2) + 1}${i % 2 ? "…" : "."} ${history[i]}`);
   }
-  inner += text(sx, by + 288, recent.length ? recent.join("   ") : "No moves yet — visitors start.", { size: 21, fill: theme.text, cls: "f6" });
-  inner += text(sx, by + 348, "How to play: pick a move from the", { size: 21, fill: theme.secondary, cls: "f7" });
-  inner += text(sx, by + 380, "links under this card, then submit", { size: 21, fill: theme.secondary, cls: "f7" });
-  inner += text(sx, by + 412, "the issue. The bot replies and the", { size: 21, fill: theme.secondary, cls: "f7" });
-  inner += text(sx, by + 444, "board updates automatically.", { size: 21, fill: theme.secondary, cls: "f7" });
-  return frame(theme, W, H, inner, "Chess — play vs bot");
+  inner += text(sx, by + 264, recent.length ? recent.join("   ") : "No moves yet — visitors start.", { size: 21, fill: theme.text });
+  inner += `<circle cx="${sx + 8}" cy="${by + 300}" r="8" fill="#16A34A"/>`;
+  inner += text(sx + 28, by + 307, "green dot = a White piece can move there", { size: 19, fill: theme.secondary });
+  inner += text(sx, by + 348, "Pick your piece and its move from the", { size: 20, fill: theme.secondary });
+  inner += text(sx, by + 378, "links under this card, submit the issue,", { size: 20, fill: theme.secondary });
+  inner += text(sx, by + 408, "and the bot replies automatically.", { size: 20, fill: theme.secondary });
+  return inner;
 }
 
 function chessMoveLinks() {
   const game = chessGame();
   const base = `https://github.com/${config.username}/${config.username}/issues/new?title=`;
   if (game.isGameOver()) {
-    return `Game over — [start a new game](${base}${encodeURIComponent("chess: new")})`;
+    return `**Chess:** game over — [start a new game](${base}${encodeURIComponent("chess: new")})`;
   }
-  if (game.turn() !== "w") return "Bot is thinking… refresh in a minute.";
-  const moves = game.moves({ verbose: true });
+  if (game.turn() !== "w") return "**Chess:** bot is thinking… refresh in a minute.";
+  const names = { k: "King", q: "Queen", r: "Rook", b: "Bishop", n: "Knight", p: "Pawn" };
+  const byPiece = new Map();
   const seen = new Set();
-  const links = [];
-  for (const m of moves) {
+  for (const m of game.moves({ verbose: true })) {
     const lan = m.from + m.to + (m.promotion ?? "");
     if (seen.has(lan)) continue;
     seen.add(lan);
-    links.push(`[${m.san}](${base}${encodeURIComponent("chess: " + lan)})`);
+    if (!byPiece.has(m.piece)) byPiece.set(m.piece, []);
+    byPiece.get(m.piece).push(`[${m.san}](${base}${encodeURIComponent("chess: " + lan)})`);
   }
-  return "**Your move:** " + links.join(" · ");
+  const lines = ["**Your move (White).** Green dots on the board show where your pieces can go. Pick a piece, then its move — submit the issue and the bot replies automatically:"];
+  for (const piece of ["k", "q", "r", "b", "n", "p"]) {
+    if (byPiece.has(piece)) {
+      lines.push(`${PIECE_GLYPHS["w" + piece]} **${names[piece]}:** ${byPiece.get(piece).join(" · ")}`);
+    }
+  }
+  return lines.join("  \n");
+}
+
+function chessCard(theme) {
+  const W = 1280, H = 560;
+  return frame(theme, W, H, `<g class="boardFlip">${chessBoardInner(theme, W, H)}</g>`, "Chess — play vs bot");
+}
+
+function buildChessPage() {
+  const lines = [];
+  lines.push(`# ♟ Chess vs Bot — ${config.name}`);
+  lines.push("");
+  lines.push(picture("chess", "Chess board — green dots show where White pieces can move", "100%"));
+  lines.push("");
+  lines.push(chessMoveLinks());
+  lines.push("");
+  lines.push(`[← Back to ${config.name}'s profile](https://github.com/${config.username})`);
+  lines.push("");
+  return lines.join("\n");
 }
 
 function projectsHeadingCard(theme) {
@@ -1065,7 +1116,9 @@ function picture(name, alt, width, href = "") {
 function buildReadme(links) {
   const projects = (config.projects ?? []).slice(0, 2);
   const lines = [];
-  lines.push(picture("header", `${config.name} — ${config.role}`, "100%"));
+  lines.push(picture("header", `${config.name} — ${config.role}`, "100%", "CHESS.md"));
+  lines.push("");
+  lines.push("♟ **Tap the photo to play chess vs bot** — the board flips open with green move suggestions.");
   lines.push("");
   lines.push(picture("about", "About — git log", "100%"));
   lines.push("");
@@ -1074,10 +1127,6 @@ function buildReadme(links) {
   lines.push(`${picture("stats", "GitHub stats", "49%")} ${picture("languages", "Languages", "49%")}`);
   lines.push("");
   lines.push(picture("streak", "Contribution streak", "100%"));
-  lines.push("");
-  lines.push(picture("chess", "Chess — play vs bot", "100%"));
-  lines.push("");
-  lines.push(chessMoveLinks());
   lines.push("");
   lines.push(picture("projects-heading", "Projects", "100%"));
   lines.push("");
@@ -1106,7 +1155,7 @@ function buildPreview(links) {
     return `<section class="${mode}"><h2>${mode === "light" ? "Light mode (primary)" : "Dark mode"}</h2>` +
       img("header", "Header") + img("about", "About") + img("stack", "Skills") +
       `<div class="row">${img("stats", "Stats", "half")}${img("languages", "Languages", "half")}</div>` +
-      img("streak", "Streak") + img("chess", "Chess") + img("projects-heading", "Projects") +
+      img("streak", "Streak") + img("chess", "Chess (CHESS.md)") + img("projects-heading", "Projects") +
       `<div class="row">${projectImgs}</div>` +
       `<div class="row links">${linkImgs}</div>` +
       img("footer", "Footer") + `</section>`;
@@ -1169,6 +1218,7 @@ for (const themeName of ["light", "dark"]) {
 }
 
 await writeFile(join(root, "README.md"), buildReadme(links));
+await writeFile(join(root, "CHESS.md"), buildChessPage());
 await writeFile(join(root, "preview.html"), buildPreview(links));
 console.log(
   `render.mjs: wrote ${written} cards (light + dark), README.md and preview.html. ` +
