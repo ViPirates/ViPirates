@@ -762,8 +762,8 @@ function streakCard(theme) {
     const cy = (di) => y0 + di * pitch + cell / 2;
     // Route with turns; food sits at the marked waypoints.
     const route = [
-      [0, 3], [10, 3], [10, 1], [22, 1], [22, 5], [34, 5],
-      [34, 2], [46, 2], [46, 4], [52, 4],
+      [3, 3], [12, 3], [12, 1], [23, 1], [23, 5], [34, 5],
+      [34, 2], [45, 2], [45, 4], [52, 4],
     ];
     const foodAt = [1, 3, 5, 7]; // route indices where food waits
     const pts = route.map(([wi, di]) => [cx(wi), cy(di)]);
@@ -773,21 +773,41 @@ function streakCard(theme) {
       const len = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
       segLen.push(len); totalLen += len;
     }
+    // Food FIRST, then the snake moves (Vi, 2026-12-20): the first point
+    // is already visible at t=0 while the snake holds still for HOLD
+    // seconds, then it sets off toward the point. Each next point pops
+    // in just before the previous one is eaten, so there is never a
+    // moment where the snake is moving with no point visible.
+    const HOLD = 1.2; // snake still, first food already showing
+    const TRAVEL_END = DUR * 0.94; // last 6% is the reset pause
+    const travelDur = TRAVEL_END - HOLD;
     const timeAt = (routeIdx) => {
       let acc = 0;
       for (let i = 0; i < routeIdx; i++) acc += segLen[i];
-      return (acc / totalLen) * DUR * 0.94; // last 6% is the reset pause
+      return HOLD + (acc / totalLen) * travelDur;
     };
     const eatTimes = foodAt.map(timeAt);
-    const path = "M " + pts.map(([x, y]) => `${x} ${y}`).join(" L ");
+    // Extended path: a straight tail-entry behind the route start so body
+    // segments sit behind the head (never wrapped to the route end).
+    const speed = totalLen / travelDur; // px per second
+    const spacingPx = speed * 0.22; // one segment behind = 0.22s of travel
+    const MAX_SEGMENTS_EARLY = 5 + 3 * eatTimes.length;
+    const trailPx = (MAX_SEGMENTS_EARLY - 1) * spacingPx + 4;
+    const extPts = [[pts[0][0] - trailPx, pts[0][1]], ...pts];
+    const extLen = trailPx + totalLen;
+    const path = "M " + extPts.map(([x, y]) => `${x.toFixed(1)} ${y}`).join(" L ");
     // Per-food and per-segment keyframes for this loop.
     let css = "";
     eatTimes.forEach((t, fi) => {
-      const appear = fi === 0 ? 0 : (eatTimes[fi - 1] / DUR) * 100 + 1.5;
+      // Next point appears 0.25s BEFORE the previous is eaten and is at
+      // full size by the eat moment; first point is full-size from t=0
+      // (and reappears during the reset pause, before the snake restarts).
+      const appear = fi === 0 ? 0 : ((eatTimes[fi - 1] - 0.25) / DUR) * 100;
+      const full = fi === 0 ? 0 : (eatTimes[fi - 1] / DUR) * 100;
       const eaten = (t / DUR) * 100;
-      css += `@keyframes food${fi}{0%,${appear.toFixed(1)}%{opacity:${fi === 0 ? 1 : 0};transform:scale(${fi === 0 ? 1 : 0.3})}` +
-        `${(appear + 2).toFixed(1)}%,${eaten.toFixed(1)}%{opacity:1;transform:scale(1)}` +
-        `${(eaten + 1.2).toFixed(1)}%,96%{opacity:0;transform:scale(0.3)}98%,100%{opacity:${fi === 0 ? 1 : 0};transform:scale(${fi === 0 ? 1 : 0.3})}}`;
+      css += `@keyframes food${fi}{0%,${appear.toFixed(2)}%{opacity:${fi === 0 ? 1 : 0};transform:scale(${fi === 0 ? 1 : 0.3})}` +
+        `${full.toFixed(2)}%,${eaten.toFixed(2)}%{opacity:1;transform:scale(1)}` +
+        `${(eaten + 0.8).toFixed(2)}%,96%{opacity:0;transform:scale(0.3)}98%,100%{opacity:${fi === 0 ? 1 : 0};transform:scale(${fi === 0 ? 1 : 0.3})}}`;
       css += `.food${fi}{transform-box:fill-box;transform-origin:center;animation:food${fi} ${DUR}s linear infinite}`;
     });
     const START_SEGMENTS = 5, GROW_PER_FOOD = 3;
@@ -817,12 +837,16 @@ function streakCard(theme) {
       const eye = seg === 0
         ? `<circle cx="4.5" cy="-4.5" r="2.8" fill="${theme.card}"/><circle cx="4.5" cy="4.5" r="2.8" fill="${theme.card}"/>` : "";
       const growCls = seg >= START_SEGMENTS ? ` class="grow${seg}"` : "";
+      // Head leads, body trails by seg*spacingPx of arc length at every
+      // instant (same keyTimes as the head, keyPoints shifted back along
+      // the extended path). Snake holds still for HOLD with food visible,
+      // travels until 94%, then the reset pause restarts the game.
+      const startFrac = (trailPx - seg * spacingPx) / extLen;
+      const endFrac = (trailPx + totalLen - seg * spacingPx) / extLen;
       inner += `<g${growCls} opacity="${opacity}"><rect x="${(-size / 2).toFixed(1)}" y="${(-size / 2).toFixed(1)}" width="${size.toFixed(1)}" height="${size.toFixed(1)}" rx="5" fill="${theme.text}" stroke="${theme.card}" stroke-width="2"/>${eye}` +
-        // Head leads: segment phase = head phase - seg*0.22s/DUR (behind
-        // along the path). begin=-(DUR-seg*0.22) gives exactly that; a
-        // plain -seg*0.22 would put the body AHEAD of the mouth.
-        `<animateMotion dur="${DUR}s" begin="${seg === 0 ? "0s" : (-(DUR - seg * 0.22)).toFixed(2) + "s"}" repeatCount="indefinite" rotate="auto" ` +
-        `keyPoints="0;1;1" keyTimes="0;0.94;1" calcMode="linear" path="${path}"/></g>`;
+        `<animateMotion dur="${DUR}s" begin="0s" repeatCount="indefinite" rotate="auto" ` +
+        `keyPoints="${startFrac.toFixed(4)};${startFrac.toFixed(4)};${endFrac.toFixed(4)};${endFrac.toFixed(4)}" ` +
+        `keyTimes="0;${(HOLD / DUR).toFixed(4)};0.94;1" calcMode="linear" path="${path}"/></g>`;
     }
     inner += `</g>`;
   }
