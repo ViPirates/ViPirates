@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const config = JSON.parse(await readFile(join(here, "config.json"), "utf8"));
-const token = process.env.GITHUB_TOKEN;
+const token = process.env.PROFILE_TOKEN || process.env.GITHUB_TOKEN;
 
 if (!token) {
   console.log(
