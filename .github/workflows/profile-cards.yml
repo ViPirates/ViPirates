@@ -2,7 +2,7 @@ name: Profile cards
 
 on:
   schedule:
-    - cron: "17 3 * * *"
+    - cron: "17 */12 * * *"
   workflow_dispatch:
   push:
     paths:
@@ -32,6 +32,7 @@ jobs:
       - name: Fetch real GitHub numbers
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROFILE_TOKEN: ${{ secrets.PROFILE_TOKEN }}
         run: node profile/fetch.mjs
       - name: Render cards and README
         run: node profile/render.mjs
